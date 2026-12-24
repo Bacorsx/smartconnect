@@ -14,12 +14,6 @@ concurrency:
 permissions:
   contents: read
 
-env:
-  # Valores inventados: solo existen durante la prueba.
-  SECRET_KEY: clave-ficticia-solo-para-las-pruebas-automaticas
-  ALLOWED_HOSTS: localhost
-  PYTHONIOENCODING: utf-8
-
 jobs:
   api:
     name: API con ${{ matrix.base }}
@@ -40,6 +34,10 @@ jobs:
           --health-cmd="mysqladmin ping -h 127.0.0.1 -psolo-pruebas"
           --health-interval=5s --health-timeout=5s --health-retries=20
     env:
+      # Valores inventados. Van solo en este trabajo: en el de Docker reemplazarían a los de .env.
+      SECRET_KEY: clave-ficticia-solo-para-las-pruebas-automaticas
+      ALLOWED_HOSTS: localhost
+      PYTHONIOENCODING: utf-8
       DB_ENGINE: ${{ matrix.base }}
       DB_USER: root
       DB_PASSWORD: solo-pruebas
