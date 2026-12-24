@@ -1,10 +1,10 @@
 # SmartConnect
 
-Control de acceso con tarjetas RFID para una clínica dental **ficticia**. Cada lector consulta una API que decide si la persona puede entrar, según la sala, su permiso y su turno. Todo intento queda registrado con su motivo.
+Gestión y control de acceso para una clínica dental **ficticia**: puertas con tarjeta RFID, turnos, pacientes, citas y estacionamiento. Cada lector consulta una API que decide si la persona puede entrar, según la sala, su permiso y su turno. Todo intento queda registrado con su motivo.
 
 Hecho con Django 5, Django REST Framework, JWT, MySQL (o SQLite para probar) y Bootstrap 5.
 
-> Las personas, tarjetas y horarios incluidos son inventados. El sistema no guarda información clínica.
+> Las personas, tarjetas y horarios incluidos son inventados. De los pacientes se guardan solo contacto y citas, nunca información clínica.
 
 ## Cómo se decide un acceso
 
@@ -21,6 +21,17 @@ Hecho con Django 5, Django REST Framework, JWT, MySQL (o SQLite para probar) y B
 - El control es solo para entrar. En una instalación real, la salida nunca debe depender del sistema.
 
 Las reglas están en un solo lugar: [`accesos/servicios.py`](smartconnect/accesos/servicios.py), función `decidir`.
+
+## Pacientes, citas y estacionamiento
+
+1. Recepción agenda la cita. El sistema comprueba el turno del profesional, su permiso en el box y que nadie más use esa hora.
+2. La cita genera un código que abre el estacionamiento de clientes y la recepción, desde 45 minutos antes. En recepción también marca la llegada.
+3. El código **nunca** abre boxes, rayos X ni salas del personal: el paciente entra acompañado.
+4. La atención comienza solo si el box tiene encargado, y nadie puede marcar vacío un box con un paciente en atención.
+
+El estacionamiento cuenta sus cupos con un lector de entrada y otro de salida. Salir siempre se permite; si no se sabe quién sale, se libera el cupo más antiguo y se marca como estimado. Recepción puede corregirlo en el menú **Estacionamiento**.
+
+Privacidad: cada profesional ve solo sus citas, sin teléfonos ni códigos. Al eliminar un paciente se borran sus datos y sus citas quedan sin nombre.
 
 ## Probarlo sin instalar MySQL
 
@@ -68,16 +79,17 @@ Quita `DB_ENGINE` y agrega `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST` y `DB_
 python manage.py simular_accesos
 ```
 
-Crea 90 días de accesos ficticios (unos 6.600). Cada lectura pasa por las mismas reglas que usa un lector real, así que los datos son coherentes con los turnos y permisos. Con la misma `--semilla` se repite el resultado. Al ejecutarlo de nuevo, reemplaza solo los datos simulados.
+Tarda cerca de un minuto. Crea 90 días ficticios, con unos 9.000 accesos y 1.200 citas, más las citas de la próxima semana. Cada acción pasa por las mismas reglas que usa el sistema real. Con la misma `--semilla` y el mismo día se repiten los datos, salvo los códigos de las citas. Al ejecutarlo de nuevo, reemplaza solo los datos simulados.
 
 El menú **Análisis** muestra:
 
 - uso de cada sala por hora;
 - intentos por día y motivos de rechazo;
 - situaciones por revisar: rechazos seguidos, intentos con la clínica cerrada, uso mayor al habitual y retiros sin marcar;
+- atención: inasistencia, espera por hora y tiempo de turno dedicado a atender;
 - descarga CSV, con número de persona en vez de nombre o tarjeta.
 
-El simulador siembra situaciones conocidas y luego informa cuántas se detectan. Eso comprueba que las reglas funcionan, **no** que los umbrales sirvan en una clínica real: habría que ajustarlos con datos reales. Están al comienzo de [`accesos/analisis.py`](smartconnect/accesos/analisis.py).
+El simulador siembra situaciones conocidas y luego informa cuántas se detectan. También aparecen algunas alertas no sembradas, por variación normal. Eso comprueba que las reglas funcionan, **no** que los umbrales sirvan en una clínica real: habría que ajustarlos con datos reales. Del mismo modo, la inasistencia y las esperas son supuestos escritos en el simulador, no hallazgos. Los umbrales están al comienzo de [`accesos/analisis.py`](smartconnect/accesos/analisis.py).
 
 ## Simular un lector
 
@@ -85,6 +97,7 @@ Cada lector tiene su propia clave y pertenece a una sala. La base guarda solo su
 
 ```powershell
 python manage.py crear_lector "Puerta box 1" "Box 1"
+python manage.py crear_lector "Salida clientes" "Estacionamiento clientes" --salida
 ```
 
 Copia la credencial que aparece y envía una lectura:
@@ -94,6 +107,8 @@ $lector = Read-Host "Credencial del lector"
 Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/api/acceso/ -Headers @{ Authorization = "Lector $lector" } -ContentType "application/json" -Body '{"uid":"DE0003C3"}'
 ```
 
+Para una cita, envía `{"codigo":"..."}` en vez de `uid`. Un lector de salida acepta también `{}`.
+
 Responde 200 si puede entrar y 403 si no, siempre con el motivo. Si el lector pierde su clave, ejecuta otra vez `crear_lector` con el mismo nombre: la anterior deja de servir.
 
 ## Perfiles
@@ -101,8 +116,8 @@ Responde 200 si puede entrar y 403 si no, siempre con el motivo. Si el lector pi
 | Perfil | Puede |
 |---|---|
 | ADMIN | Administrar salas, personas, tarjetas, permisos y turnos; marcar cualquier retiro |
-| OPERADOR | Consultar todo, salvo la lista de personas, sin modificar |
-| TRABAJADOR | Ver, tomar y traspasar las salas que puede tener a cargo |
+| OPERADOR | Gestionar pacientes, citas y estacionamiento; consultar lo demás, salvo la lista de personas |
+| TRABAJADOR | Ver, tomar y traspasar las salas que puede tener a cargo; atender sus propias citas |
 
 Tras 5 claves erradas, la cuenta se bloquea 15 minutos.
 
@@ -120,6 +135,10 @@ Ingreso: `POST /api/auth/login/` con `email` y `password`. Luego, cabecera `Auth
 | `/api/sensores/`, `/api/permisos/`, `/api/turnos/` | GET, POST, PUT, PATCH, DELETE | Tarjetas, permisos y turnos |
 | `/api/encargos/` | GET | Historial de encargados |
 | `/api/eventos/` | GET | Historial; filtros `resultado`, `motivo`, `zona`, `desde`, `hasta` |
+| `/api/pacientes/` | GET, POST, PUT, PATCH | Datos de contacto |
+| `/api/citas/` | GET, POST, PUT, PATCH | Citas; filtro `dia` |
+| `/api/citas/{id}/estado/` | POST | Confirmar, marcar llegada, atender, cancelar |
+| `/api/estacionamiento/` | GET | Cupos ocupados y libres |
 | `/api/barreras/{id}/abrir/` y `/cerrar/` | POST | Barrera manual |
 
 ## Pruebas
@@ -128,13 +147,14 @@ Ingreso: `POST /api/auth/login/` con `email` y `password`. Luego, cabecera `Auth
 python manage.py test
 ```
 
-Cubren las reglas de acceso, el traspaso, la clave del lector, los permisos por perfil, el bloqueo de cuentas, las alertas, la simulación y las pantallas.
+Cubren las reglas de acceso, el traspaso, la clave del lector, los permisos por perfil, el bloqueo de cuentas, las alertas, la agenda, el estacionamiento, la simulación y las pantallas.
 
 ## Estructura
 
 ```
 smartconnect/
 ├── accesos/    reglas, permisos, turnos, encargados, lectores, simulación y análisis
+├── agenda/     pacientes, citas e indicadores de atención
 ├── accounts/   personas, perfiles e ingreso
 ├── zonas/      salas
 ├── sensores/   tarjetas, barrera e historial
@@ -145,4 +165,4 @@ smartconnect/
 ## Pendiente
 
 - Conectar la placa ESP8266 a esta API (hoy usa un servicio PHP aparte).
-- Pacientes, citas y cupos de estacionamiento.
+- Aplicación web instalable para pacientes, profesionales y trabajadores.

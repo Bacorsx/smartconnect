@@ -15,8 +15,8 @@ DIAS_CON_TURNO = 7
 
 # nombre: (modo, opciones)
 SALAS = {
-    'Estacionamiento clientes': (Modo.PUBLICO, {'hora_apertura': time(8), 'hora_cierre': time(20)}),
-    'Estacionamiento personal': (Modo.AUTORIZADOS, {'minutos_anticipo': 30}),
+    'Estacionamiento clientes': (Modo.PUBLICO, {'hora_apertura': time(8), 'hora_cierre': time(20), 'cupos': 3}),
+    'Estacionamiento personal': (Modo.AUTORIZADOS, {'minutos_anticipo': 30, 'cupos': 8}),
     'Recepción y espera': (Modo.ENCARGADO, {'libre_con_encargado': True}),
     'Box 1': (Modo.ENCARGADO, {}),
     'Box 2': (Modo.ENCARGADO, {}),
@@ -58,6 +58,10 @@ class Command(BaseCommand):
             nombre: Departamento.objects.get_or_create(nombre=nombre, defaults={'modo': modo, **extra})[0]
             for nombre, (modo, extra) in SALAS.items()
         }
+        # Para quienes cargaron la clínica antes de que existieran los cupos.
+        for nombre, (_, extra) in SALAS.items():
+            if 'cupos' in extra:
+                Departamento.objects.filter(nombre=nombre, cupos=None).update(cupos=extra['cupos'])
         for correo, (nombre, perfil, uid, inicio, fin, cargo, permitidas) in PERSONAS.items():
             persona = self._persona(correo, nombre, perfil, uid, inicio, fin)
             for sala in cargo + permitidas + COMUNES:

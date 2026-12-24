@@ -53,6 +53,7 @@ INSTALLED_APPS = [
     'sensores',
     'zonas',
     'accesos',
+    'agenda',
     'api',
 ]
 

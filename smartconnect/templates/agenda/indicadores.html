@@ -1,0 +1,30 @@
+{% extends 'base.html' %}
+{% load l10n %}
+{% block title %}Atención - SmartConnect{% endblock %}
+{% block content %}
+<div class="cabecera"><h1>Análisis de atención</h1><a class="btn btn-outline-secondary" href="{% url 'analisis' %}">Ver análisis de accesos</a></div>
+<form class="filtros" method="get">
+  <div><label class="form-label fw-semibold" for="dias">Período</label>
+    <select class="form-select" name="dias" id="dias">{% for d in periodos %}<option value="{{ d }}" {% if d == dias_elegidos %}selected{% endif %}>Últimos {{ d }} días</option>{% endfor %}</select></div>
+  <button class="btn btn-primary">Aplicar</button>
+</form>
+{% if r.simulados %}<p class="aviso-datos">Este período incluye <strong>datos simulados</strong>: los resultados reflejan los supuestos del simulador, no una clínica real.</p>{% endif %}
+{% if not r.cerradas %}<p class="mt-4">Aún no hay citas terminadas en este período.</p>{% else %}
+<dl class="cifras">
+  <div><dt>Citas atendidas</dt><dd>{{ r.atendidas }}</dd><dd class="apoyo">De {{ r.citas }} agendadas</dd></div>
+  <div><dt>No asistieron</dt><dd>{{ r.inasistencia|floatformat:1 }} %</dd><dd class="apoyo">De {{ r.cerradas }} citas ya cumplidas</dd></div>
+  <div><dt>Espera habitual</dt><dd>{% if r.espera is None %}Sin datos{% else %}{{ r.espera|floatformat:0 }} min{% endif %}</dd>
+    <dd class="apoyo">{% if r.espera_p90 is not None %}9 de cada 10 esperan hasta {{ r.espera_p90|floatformat:0 }} min{% endif %}</dd></div>
+</dl>
+<h2>¿Faltan menos quienes confirman?</h2>
+{% if r.por_confirmacion %}<table class="barras">{% for f in r.por_confirmacion %}<tr><th scope="row">{{ f.nombre }} <span class="apoyo">({{ f.casos }})</span></th><td><b style="width:{{ f.ancho|unlocalize }}%"></b></td><td class="total">{{ f.valor|floatformat:1 }} %</td></tr>{% endfor %}</table>
+{% else %}<p>Todavía no hay suficientes citas para comparar.</p>{% endif %}
+<h2>¿A qué hora se espera más?</h2>
+<p class="apoyo">Espera mediana según la hora de la cita. Se cuenta desde la hora citada, o desde la llegada si fue después.</p>
+{% if r.espera_hora %}<table class="barras">{% for f in r.espera_hora %}<tr><th scope="row">{{ f.nombre }} <span class="apoyo">({{ f.casos }})</span></th><td><b style="width:{{ f.ancho|unlocalize }}%"></b></td><td class="total">{{ f.valor|floatformat:0 }} min</td></tr>{% endfor %}</table>
+{% else %}<p>Todavía no hay suficientes citas para calcularlo.</p>{% endif %}
+<h2>¿Cuánto del turno se dedica a atender?</h2>
+<table class="barras">{% for f in r.ocupacion %}<tr><th scope="row">{{ f.nombre }}</th><td><b style="width:{{ f.ancho|unlocalize }}%"></b></td><td class="total">{{ f.valor|floatformat:0 }} %</td></tr>{% endfor %}</table>
+<p class="apoyo mt-3">Entre paréntesis, la cantidad de citas. Se ocultan los grupos con menos de {{ minimo }}.</p>
+{% endif %}
+{% endblock %}

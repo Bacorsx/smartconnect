@@ -17,7 +17,9 @@ from rest_framework.response import Response
 from accesos import servicios
 from accesos.analisis import inicio_dia
 from accesos.autenticacion import EsLector, LectorAuthentication
-from accesos.models import Encargo, PermisoZona, Turno
+from accesos.models import Encargo, Lector, PermisoZona, Turno
+from agenda.models import Cita, Paciente
+from agenda.servicios import cambiar_estado, es_gestion
 
 from zonas.models import Departamento
 from sensores.models import Sensor, Barrera, EventoAcceso
@@ -25,14 +27,16 @@ from .serializers import (
     DepartamentoSerializer,
     SensorSerializer,
     BarreraSerializer,
+    CitaSerializer,
     EventoAccesoSerializer,
     EncargoSerializer,
     IntentoSerializer,
+    PacienteSerializer,
     PermisoZonaSerializer,
     RetiroSerializer,
     TurnoSerializer,
 )
-from .permissions import IsAdminOrReadOnly
+from .permissions import EsGestion, IsAdminOrReadOnly
 
 
 # ---------- Endpoints informativos ----------
@@ -65,6 +69,15 @@ def _o_400(funcion, *args, **kwargs):
         return funcion(*args, **kwargs)
     except DjangoValidationError as e:
         raise ValidationError({'detalle': e.messages})
+
+
+def _fecha_o_400(nombre, texto):
+    try:
+        fecha = parse_date(texto)
+        inicio_dia(fecha + timedelta(days=1))
+        return fecha
+    except (ValueError, TypeError, OverflowError):
+        raise ValidationError({nombre: 'Usa el formato AAAA-MM-DD.'})
 
 
 # ---------- ViewSets CRUD ----------
@@ -183,6 +196,49 @@ class EncargoViewSet(viewsets.ReadOnlyModelViewSet):
     permission_classes = [IsAdminOrReadOnly]
 
 
+class PacienteViewSet(viewsets.ModelViewSet):
+    """Sin DELETE: eliminar datos personales tiene su propia confirmación en la web."""
+    queryset = Paciente.objects.all()
+    serializer_class = PacienteSerializer
+    permission_classes = [EsGestion]
+    http_method_names = ['get', 'post', 'put', 'patch', 'head', 'options']
+
+
+class CitaViewSet(viewsets.ModelViewSet):
+    """Gestión ve todas; cada profesional, solo las suyas. Filtro: dia (AAAA-MM-DD)."""
+    queryset = Cita.objects.select_related('paciente', 'profesional', 'box')
+    serializer_class = CitaSerializer
+    http_method_names = ['get', 'post', 'put', 'patch', 'head', 'options']
+
+    def get_permissions(self):
+        libres = ('list', 'retrieve', 'estado')
+        return [IsAuthenticated() if self.action in libres else EsGestion()]
+
+    def get_queryset(self):
+        citas = super().get_queryset()
+        if not es_gestion(self.request.user):
+            citas = citas.filter(profesional=self.request.user)
+        if self.request.query_params.get('dia'):
+            dia = _fecha_o_400('dia', self.request.query_params['dia'])
+            citas = citas.filter(inicio__gte=inicio_dia(dia), inicio__lt=inicio_dia(dia + timedelta(days=1)))
+        return citas
+
+    @action(detail=True, methods=['post'])
+    def estado(self, request, pk=None):
+        cita = _o_400(cambiar_estado, self.get_object(), str(request.data.get('estado', '')), request.user)
+        return Response(self.get_serializer(cita).data)
+
+
+@api_view(['GET'])
+@permission_classes([EsGestion])
+def estacionamiento(request):
+    return Response([
+        {'zona': l['zona'].pk, 'nombre': l['zona'].nombre, 'cupos': l['zona'].cupos,
+         'ocupados': l['ocupados'], 'libres': l['libres']}
+        for l in servicios.estado_estacionamientos()
+    ])
+
+
 class Paginacion(PageNumberPagination):
     page_size = 50
     page_size_query_param = 'por_pagina'
@@ -209,12 +265,7 @@ class EventoAccesoViewSet(viewsets.ReadOnlyModelViewSet):
             eventos = eventos.filter(zona_id=params['zona'])
         for nombre, filtro, extra in (('desde', 'fecha_hora__gte', 0), ('hasta', 'fecha_hora__lt', 1)):
             if params.get(nombre):
-                try:
-                    fecha = parse_date(params[nombre])
-                except ValueError:
-                    fecha = None
-                if fecha is None:
-                    raise ValidationError({nombre: 'Usa el formato AAAA-MM-DD.'})
+                fecha = _fecha_o_400(nombre, params[nombre])
                 eventos = eventos.filter(**{filtro: inicio_dia(fecha + timedelta(days=extra))})
         return eventos
 
@@ -225,9 +276,16 @@ class EventoAccesoViewSet(viewsets.ReadOnlyModelViewSet):
 @authentication_classes([LectorAuthentication])
 @permission_classes([EsLector])
 def intento_acceso_uid(request):
-    datos = IntentoSerializer(data=request.data)
+    lector = request.auth
+    es_salida = lector.sentido == Lector.Sentido.SALIDA
+    datos = IntentoSerializer(data=request.data, context={'es_salida': es_salida})
     datos.is_valid(raise_exception=True)
-    evento = servicios.registrar_intento(datos.validated_data['uid'], request.auth)
+    if es_salida:
+        evento = servicios.registrar_salida(lector, **datos.validated_data)
+    elif 'codigo' in datos.validated_data:
+        evento = servicios.registrar_codigo(datos.validated_data['codigo'], lector)
+    else:
+        evento = servicios.registrar_intento(datos.validated_data['uid'], lector)
     permitido = evento.resultado == 'PERMITIDO'
     return Response(
         {

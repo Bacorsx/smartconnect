@@ -1,0 +1,24 @@
+{% extends 'base.html' %}
+{% block title %}Pacientes - SmartConnect{% endblock %}
+{% block content %}
+<div class="cabecera"><h1>Pacientes</h1><a class="btn btn-primary" href="{% url 'paciente_create' %}">Crear paciente</a></div>
+<form class="filtros mb-3" method="get">
+  <div><label class="form-label fw-semibold" for="buscar">Nombre</label><input class="form-control" id="buscar" name="buscar" value="{{ buscar }}"></div>
+  <button class="btn btn-outline-secondary">Buscar</button>
+</form>
+<div class="table-responsive">
+<table class="table align-middle">
+  <thead><tr><th>Nombre</th><th>Teléfono</th><th>Correo</th><th></th></tr></thead>
+  <tbody>
+    {% for p in pacientes %}
+    <tr><td>{{ p.nombre }}{% if p.simulado %} <span class="apoyo">(ficticio)</span>{% endif %}</td><td class="text-nowrap">{{ p.telefono|default:"-" }}</td><td>{{ p.correo|default:"-" }}</td>
+      <td class="text-end text-nowrap"><a class="btn btn-sm btn-outline-secondary" href="{% url 'cita_create' %}?paciente={{ p.pk }}">Agendar</a>
+        <a class="btn btn-sm btn-outline-secondary" href="{% url 'paciente_update' p.pk %}">Editar</a>
+        {% if user.rol == 'ADMIN' %}<a class="btn btn-sm btn-outline-danger" href="{% url 'paciente_delete' p.pk %}">Eliminar</a>{% endif %}</td></tr>
+    {% empty %}<tr><td colspan="4" class="apoyo">{% if buscar %}No hay pacientes con ese nombre.{% else %}Aún no hay pacientes.{% endif %}</td></tr>
+    {% endfor %}
+  </tbody>
+</table>
+</div>
+{% include 'includes/paginas.html' %}
+{% endblock %}

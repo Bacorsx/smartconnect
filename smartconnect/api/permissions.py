@@ -1,5 +1,12 @@
 from rest_framework import permissions
 
+class EsGestion(permissions.BasePermission):
+    """Admin y operador. Recepción necesita agendar, no solo consultar."""
+
+    def has_permission(self, request, view):
+        return request.user.is_authenticated and getattr(request.user, "rol", None) in ("ADMIN", "OPERADOR")
+
+
 class IsAdminOrReadOnly(permissions.BasePermission):
     """
     Admin: CRUD completo

@@ -29,6 +29,7 @@ urlpatterns = [
     path('zonas/', include('zonas.urls')),
     path('sensores/', include('sensores.urls')),
     path('accesos/', include('accesos.urls')),
+    path('agenda/', include('agenda.urls')),
 
     # 👇 MÁS ESPECÍFICA PRIMERO
     path('api/auth/', include('api.jwt_urls')),

@@ -90,7 +90,7 @@ class UsuarioDeleteView(RolRequeridoMixin, DeleteView):
         try:
             respuesta = super().form_valid(form)
         except ProtectedError:
-            messages.error(self.request, "Esta persona tiene registros como encargada. Desactívala en vez de eliminarla.")
+            messages.error(self.request, "Esta persona tiene citas o registros como encargada. Desactívala en vez de eliminarla.")
             return redirect(self.success_url)
         messages.success(self.request, "Usuario eliminado correctamente.")
         return respuesta

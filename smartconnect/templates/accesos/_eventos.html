@@ -5,9 +5,9 @@
     {% for e in eventos %}
     <tr>
       <td class="text-nowrap">{{ e.fecha_hora|date:"d-m-Y H:i" }}</td>
-      <td>{% if e.usuario %}{{ e.usuario.name }}{% else %}Desconocida{% if e.uid_leido %} ({{ e.uid_leido }}){% endif %}{% endif %}</td>
+      <td>{% if e.usuario %}{{ e.usuario.name }}{% elif e.cita_id %}Paciente con cita{% elif e.tipo == 'SALIDA' %}Sin identificar{% else %}Desconocida{% if e.uid_leido %} ({{ e.uid_leido }}){% endif %}{% endif %}</td>
       <td>{% if e.zona %}{{ e.zona }}{% elif e.tipo == 'MANUAL' %}Barrera{% else %}Sin registro{% endif %}</td>
-      <td>{% if e.resultado == 'PERMITIDO' %}<span class="marca si">Permitido</span>{% else %}<span class="marca no">Rechazado</span>{% endif %}</td>
+      <td>{% if e.tipo == 'SALIDA' %}Salida{% elif e.resultado == 'PERMITIDO' %}<span class="marca si">Permitido</span>{% else %}<span class="marca no">Rechazado</span>{% endif %}</td>
       <td>{{ e.get_motivo_display|default:e.detalle }}{% if e.simulado %} <span class="apoyo">(simulado)</span>{% endif %}</td>
     </tr>
     {% empty %}

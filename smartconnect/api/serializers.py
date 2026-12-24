@@ -3,6 +3,8 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from accesos.models import Encargo, PermisoZona, Turno
+from agenda.models import Cita, Paciente
+from agenda.servicios import es_gestion, guardar_cita
 from zonas.models import Departamento
 from sensores.models import Sensor, Barrera, EventoAcceso
 
@@ -32,7 +34,7 @@ class DepartamentoSerializer(ValidaModeloMixin, serializers.ModelSerializer):
         model = Departamento
         fields = [
             'id', 'nombre', 'descripcion', 'is_active', 'modo',
-            'hora_apertura', 'hora_cierre', 'libre_con_encargado', 'minutos_anticipo',
+            'hora_apertura', 'hora_cierre', 'libre_con_encargado', 'minutos_anticipo', 'cupos',
         ]
 
     # Validación por campo
@@ -116,7 +118,7 @@ class EventoAccesoSerializer(serializers.ModelSerializer):
             'id',
             'sensor', 'uid_leido',
             'usuario', 'usuario_email',
-            'zona', 'zona_nombre', 'lector',
+            'zona', 'zona_nombre', 'lector', 'cita',
             'tipo', 'accion', 'resultado', 'motivo', 'motivo_texto',
             'detalle', 'fecha_hora',
         ]
@@ -151,4 +153,49 @@ class RetiroSerializer(serializers.Serializer):
 
 
 class IntentoSerializer(serializers.Serializer):
-    uid = serializers.CharField(max_length=64)
+    uid = serializers.CharField(max_length=64, required=False)
+    codigo = serializers.CharField(max_length=8, required=False)
+
+    def validate(self, data):
+        if len(data) == 2 or (not data and not self.context['es_salida']):
+            raise serializers.ValidationError('Envía "uid" de tarjeta o "codigo" de cita, uno de los dos.')
+        return data
+
+
+# ---------- Pacientes y citas ----------
+
+class PacienteSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Paciente
+        fields = ['id', 'nombre', 'telefono', 'correo']
+
+
+class CitaSerializer(serializers.ModelSerializer):
+    paciente_nombre = serializers.CharField(source='paciente.nombre', read_only=True)
+    profesional_nombre = serializers.CharField(source='profesional.name', read_only=True)
+    box_nombre = serializers.CharField(source='box.nombre', read_only=True)
+
+    class Meta:
+        model = Cita
+        fields = [
+            'id', 'paciente', 'paciente_nombre', 'profesional', 'profesional_nombre', 'box', 'box_nombre',
+            'inicio', 'fin', 'estado', 'codigo', 'llego_en', 'atendido_en', 'terminado_en',
+        ]
+        read_only_fields = ['estado', 'codigo', 'llego_en', 'atendido_en', 'terminado_en']
+
+    def save(self, **kwargs):
+        cita = self.instance or Cita()
+        for campo, valor in self.validated_data.items():
+            setattr(cita, campo, valor)
+        try:
+            self.instance = guardar_cita(cita)
+        except DjangoValidationError as e:
+            raise serializers.ValidationError(serializers.as_serializer_error(e))
+        return self.instance
+
+    def to_representation(self, instance):
+        datos = super().to_representation(instance)
+        # El código abre puertas: solo lo ve quien lo entrega al paciente.
+        if not es_gestion(self.context['request'].user):
+            datos.pop('codigo')
+        return datos

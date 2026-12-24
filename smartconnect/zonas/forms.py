@@ -14,7 +14,7 @@ class DepartamentoForm(BootstrapModelForm):
         model = Departamento
         fields = [
             'nombre', 'descripcion', 'modo', 'hora_apertura', 'hora_cierre',
-            'libre_con_encargado', 'minutos_anticipo', 'is_active',
+            'libre_con_encargado', 'minutos_anticipo', 'cupos', 'is_active',
         ]
         widgets = {
             'hora_apertura': forms.TimeInput(attrs={'type': 'time'}, format='%H:%M'),

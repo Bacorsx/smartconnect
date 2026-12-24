@@ -8,7 +8,7 @@ from django.utils import timezone
 from sensores.models import EventoAcceso, Sensor
 from zonas.models import Departamento
 
-from .models import Encargo, PermisoZona, Turno
+from .models import Encargo, Estadia, PermisoZona, Turno
 
 Motivo = EventoAcceso.Motivo
 
@@ -110,23 +110,126 @@ def registrar_intento(uid, lector, ahora=None, simulado=False):
     zona = _bloquear(lector.zona)
     uid = uid.strip().upper()
     tarjeta = Sensor.objects.select_related('usuario').filter(uid__iexact=uid).first()
+    usuario = tarjeta.usuario if tarjeta else None
     decision = decidir(tarjeta, zona, ahora)
+    if decision.permitido and not _ocupar_cupo(zona, ahora, simulado, usuario=usuario):
+        decision = Decision(False, Motivo.SIN_CUPO)
     if decision.tomar_encargo:
-        _iniciar_encargo(zona, tarjeta.usuario, ahora, simulado)
+        _iniciar_encargo(zona, usuario, ahora, simulado)
+    return _registrar(decision, zona, lector, ahora, simulado, sensor=tarjeta, uid_leido=uid, usuario=usuario)
+
+
+def _registrar(decision, zona, lector, ahora, simulado, tipo='INTENTO', accion='ENTRAR', **quien):
     return EventoAcceso.objects.create(
-        sensor=tarjeta,
-        uid_leido=uid,
-        usuario=tarjeta.usuario if tarjeta else None,
-        zona=zona,
-        lector=lector,
-        tipo='INTENTO',
-        accion='ENTRAR',
+        zona=zona, lector=lector, tipo=tipo, accion=accion,
         resultado='PERMITIDO' if decision.permitido else 'DENEGADO',
-        motivo=decision.motivo,
-        fecha_hora=ahora,
-        simulado=simulado,
+        motivo=decision.motivo, fecha_hora=ahora, simulado=simulado, **quien,
     )
 
+
+# ---------- Pacientes con cita ----------
+
+CITA_ANTES = timezone.timedelta(minutes=45)
+CITA_DESPUES = timezone.timedelta(minutes=30)
+
+
+def decidir_cita(cita, zona, ahora):
+    """El código de la cita abre solo zonas de clientes. A box y rayos X se entra acompañado."""
+    def no(motivo):
+        return Decision(False, motivo)
+
+    if not zona.is_active:
+        return no(Motivo.ZONA_INACTIVA)
+    if cita is None:
+        return no(Motivo.CODIGO_NO_VALIDO)
+    if cita.estado in (cita.Estado.CANCELADA, cita.Estado.NO_ASISTIO, cita.Estado.ATENDIDA):
+        return no(Motivo.CITA_NO_VIGENTE)
+    if not cita.inicio - CITA_ANTES <= ahora <= cita.fin + CITA_DESPUES:
+        return no(Motivo.CITA_FUERA_DE_HORARIO)
+    if zona.modo == Departamento.Modo.PUBLICO:
+        return Decision(True, Motivo.CITA_VALIDA) if zona.en_horario_publico(ahora) else no(Motivo.SALA_CERRADA)
+    if zona.modo == Departamento.Modo.ENCARGADO and zona.libre_con_encargado:
+        abierta = encargo_vigente(encargo_abierto(zona, ahora), ahora)
+        return Decision(True, Motivo.CITA_VALIDA) if abierta else no(Motivo.SALA_CERRADA)
+    return no(Motivo.SOLO_ACOMPANADO)
+
+
+@transaction.atomic
+def registrar_codigo(codigo, lector, ahora=None, simulado=False):
+    """Lectura del código de una cita. En recepción, además, marca la llegada del paciente."""
+    from agenda.models import Cita
+    from agenda.servicios import cambiar_estado
+
+    ahora = ahora or timezone.now()
+    zona = _bloquear(lector.zona)
+    cita = Cita.objects.filter(codigo=codigo.strip().upper()).first()
+    decision = decidir_cita(cita, zona, ahora)
+    if decision.permitido and not _ocupar_cupo(zona, ahora, simulado, cita=cita):
+        decision = Decision(False, Motivo.SIN_CUPO)
+    if (decision.permitido and zona.modo == Departamento.Modo.ENCARGADO
+            and cita.estado in (Cita.Estado.RESERVADA, Cita.Estado.CONFIRMADA)):
+        cambiar_estado(cita, Cita.Estado.EN_ESPERA, ahora=ahora)
+    # El código no se guarda en el historial: basta con la cita.
+    return _registrar(decision, zona, lector, ahora, simulado, cita=cita)
+
+
+# ---------- Estacionamiento ----------
+
+def _adentro(zona, ahora):
+    return Estadia.objects.filter(zona=zona, salida__isnull=True, entrada__lte=ahora)
+
+
+def _ocupar_cupo(zona, ahora, simulado, **quien):
+    """Devuelve False si no queda cupo. Se llama con la sala bloqueada, así no se vende dos veces el último."""
+    if zona.cupos is None:
+        return True
+    adentro = _adentro(zona, ahora)
+    # Si ya figuraba adentro, no se registró su salida: se reemplaza y no ocupa dos cupos.
+    if not adentro.filter(**quien).update(salida=ahora, salida_estimada=True) and adentro.count() >= zona.cupos:
+        return False
+    Estadia.objects.create(zona=zona, entrada=ahora, simulado=simulado, **quien)
+    return True
+
+
+@transaction.atomic
+def registrar_salida(lector, uid='', codigo='', ahora=None, simulado=False):
+    """Salir siempre se permite. Si no se sabe quién sale, se libera el cupo ocupado hace más tiempo."""
+    from agenda.models import Cita
+
+    ahora = ahora or timezone.now()
+    zona = _bloquear(lector.zona)
+    uid = uid.strip().upper()
+    tarjeta = Sensor.objects.select_related('usuario').filter(uid__iexact=uid).first() if uid else None
+    cita = Cita.objects.filter(codigo=codigo.strip().upper()).first() if codigo else None
+    usuario = tarjeta.usuario if tarjeta else None
+
+    adentro = _adentro(zona, ahora)
+    propia = adentro.filter(usuario=usuario) if usuario else adentro.filter(cita=cita) if cita else adentro.none()
+    estadia = propia.first() or adentro.first()
+    if estadia:
+        estadia.salida, estadia.salida_estimada = ahora, not propia.exists()
+        estadia.save(update_fields=['salida', 'salida_estimada'])
+    return _registrar(Decision(True, Motivo.SALIDA), zona, lector, ahora, simulado, tipo='SALIDA', accion='SALIR',
+                      sensor=tarjeta, uid_leido=uid, usuario=usuario, cita=cita)
+
+
+@transaction.atomic
+def liberar_cupo(estadia):
+    """Corrección manual cuando el vehículo ya no está."""
+    Estadia.objects.filter(pk=estadia.pk, salida__isnull=True).update(salida=timezone.now(), salida_estimada=True)
+
+
+def estado_estacionamientos(ahora=None):
+    ahora = ahora or timezone.now()
+    lugares = []
+    for zona in Departamento.objects.filter(cupos__isnull=False).order_by('nombre'):
+        adentro = list(_adentro(zona, ahora).select_related('usuario', 'cita__paciente'))
+        lugares.append({'zona': zona, 'adentro': adentro, 'ocupados': len(adentro),
+                        'libres': max(0, zona.cupos - len(adentro))})
+    return lugares
+
+
+# ---------- Encargados ----------
 
 def _iniciar_encargo(zona, usuario, ahora, simulado=False):
     Encargo.objects.filter(zona=zona, fin__isnull=True, inicio__lte=ahora).update(fin=ahora, cierre=Encargo.Cierre.RELEVO)
@@ -163,6 +266,8 @@ def retirar_encargo(zona, actor, traspasar_a=None, sala_vacia=False, ahora=None)
             raise ValidationError('Elige a una persona distinta del encargado actual.')
         if not puede_encargar(traspasar_a, zona, ahora):
             raise ValidationError('Esa persona no tiene turno vigente o permiso para quedar a cargo.')
+    elif zona.citas.filter(estado='EN_ATENCION').exists():
+        raise ValidationError('Hay un paciente en atención en esta sala. Termina la atención antes de marcarla vacía.')
 
     encargo.fin = ahora
     encargo.cierre = Encargo.Cierre.TRASPASO if traspasar_a else Encargo.Cierre.SALA_VACIA
@@ -191,5 +296,6 @@ def estado_salas(ahora=None):
             clase, texto = 'abierta', f'A cargo de {encargo.usuario.name}'
         else:
             clase, texto = 'alerta', f'{encargo.usuario.name} terminó su turno sin marcar retiro'
-        salas.append({'zona': zona, 'encargo': encargo, 'clase': clase, 'texto': texto})
+        libres = None if zona.cupos is None else max(0, zona.cupos - _adentro(zona, ahora).count())
+        salas.append({'zona': zona, 'encargo': encargo, 'clase': clase, 'texto': texto, 'libres': libres})
     return salas

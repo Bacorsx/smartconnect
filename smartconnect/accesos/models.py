@@ -105,7 +105,12 @@ class Encargo(models.Model):
 class Lector(models.Model):
     """Equipo instalado en una puerta. La base guarda solo el hash de su clave."""
 
+    class Sentido(models.TextChoices):
+        ENTRADA = 'ENTRADA', 'Entrada'
+        SALIDA = 'SALIDA', 'Salida'
+
     nombre = models.CharField(max_length=80, unique=True)
+    sentido = models.CharField(max_length=7, choices=Sentido.choices, default=Sentido.ENTRADA)
     zona = models.ForeignKey(Departamento, on_delete=models.PROTECT, related_name='lectores')
     clave_hash = models.CharField(max_length=64, editable=False)
     activo = models.BooleanField(default=True)
@@ -131,3 +136,24 @@ class Lector(models.Model):
 
     def __str__(self):
         return self.nombre
+
+
+class Estadia(models.Model):
+    """Un cupo de estacionamiento ocupado. Sin `salida`, el vehículo sigue adentro."""
+
+    zona = models.ForeignKey(Departamento, on_delete=models.CASCADE, related_name='estadias')
+    usuario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+    cita = models.ForeignKey('agenda.Cita', on_delete=models.SET_NULL, null=True, blank=True)
+    entrada = models.DateTimeField(default=timezone.now)
+    salida = models.DateTimeField(null=True, blank=True)
+    # El cupo se liberó sin saber qué vehículo salió. No sirve para medir permanencia.
+    salida_estimada = models.BooleanField(default=False)
+    simulado = models.BooleanField(default=False, editable=False)
+
+    class Meta:
+        verbose_name = 'estadía'
+        ordering = ['entrada']
+        indexes = [models.Index(fields=['zona', 'salida'])]
+
+    def __str__(self):
+        return f'{self.zona}, desde {timezone.localtime(self.entrada):%d-%m-%Y %H:%M}'

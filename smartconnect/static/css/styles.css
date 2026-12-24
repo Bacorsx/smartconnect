@@ -77,3 +77,24 @@ h2 { font-size: 1.2rem; font-weight: 700; margin: 2rem 0 .75rem; }
 td.detalle { min-width: 240px; }
 details { margin: 1rem 0; max-width: 75ch; }
 summary { font-weight: 600; cursor: pointer; }
+
+/* Agenda */
+.acciones { display: flex; flex-wrap: wrap; gap: .35rem; justify-content: flex-end; }
+.cita { font-weight: 600; }
+.cita.en_espera, .cita.en_atencion { background: var(--petroleo); color: #fff; padding: .15rem .5rem; border-radius: 4px; }
+.cita.en_atencion { background: #2b7180; }
+.cita.no_asistio { color: var(--alerta); }
+.cita.atendida, .cita.cancelada { color: #476066; font-weight: 400; }
+@media (max-width: 767px) {
+  .apilada thead { display: none; }
+  .apilada, .apilada tbody, .apilada tr, .apilada td { display: block; }
+  .apilada tr { padding: .75rem 0; border-bottom: 1px solid var(--linea); }
+  .apilada td { border: 0; padding: .1rem 0; text-align: left !important; }
+  .apilada .acciones { justify-content: flex-start; padding-top: .4rem; }
+}
+.ficha { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .6rem 1.75rem; }
+.ficha dt { color: #476066; font-weight: 600; }
+.ficha dd { margin: 0; }
+.codigo { font-size: 1.4rem; letter-spacing: .12em; }
+@media (max-width: 575px) { .ficha { grid-template-columns: 1fr; gap: 0; } .ficha dd { margin-bottom: .8rem; } }
+.dropdown-item[aria-current] { font-weight: 700; color: var(--petroleo); }

@@ -18,6 +18,7 @@
   <li class="sala {{ s.clase }}">
     <strong>{{ s.zona }}</strong>
     <span class="estado">{{ s.texto }}</span>
+    {% if s.libres is not None %}<span class="estado">{{ s.libres }} de {{ s.zona.cupos }} cupos libres</span>{% endif %}
     {% if s.puede_tomar %}
       <form method="post" action="{% url 'encargo_tomar' s.zona.pk %}">{% csrf_token %}<button class="btn btn-sm btn-primary">Quedar a cargo</button></form>
     {% elif s.puede_retirar %}

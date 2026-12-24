@@ -40,6 +40,7 @@ class Barrera(models.Model):
 class EventoAcceso(models.Model):
     TIPOS = [
         ('INTENTO', 'Intento'),
+        ('SALIDA', 'Salida'),
         ('MANUAL', 'Manual'),
     ]
 
@@ -64,6 +65,14 @@ class EventoAcceso(models.Model):
         FUERA_DE_TURNO = 'FUERA_DE_TURNO', 'Fuera de turno'
         SIN_ENCARGADO = 'SIN_ENCARGADO', 'La sala no tiene encargado'
         SALA_EN_USO = 'SALA_EN_USO', 'La sala está en uso'
+        SIN_CUPO = 'SIN_CUPO', 'Estacionamiento lleno'
+        CITA_VALIDA = 'CITA_VALIDA', 'Paciente con cita'
+        CODIGO_NO_VALIDO = 'CODIGO_NO_VALIDO', 'Código de cita no válido'
+        CITA_NO_VIGENTE = 'CITA_NO_VIGENTE', 'Cita cancelada o terminada'
+        CITA_FUERA_DE_HORARIO = 'CITA_FUERA_DE_HORARIO', 'Lejos de la hora de la cita'
+        SALA_CERRADA = 'SALA_CERRADA', 'La sala está cerrada al público'
+        SOLO_ACOMPANADO = 'SOLO_ACOMPANADO', 'El paciente entra acompañado'
+        SALIDA = 'SALIDA', 'Salida registrada'
 
     # Si se borra la tarjeta, la sala o el lector, el historial se conserva.
     sensor = models.ForeignKey(Sensor, on_delete=models.SET_NULL, null=True, blank=True)
@@ -72,6 +81,7 @@ class EventoAcceso(models.Model):
     lector = models.ForeignKey('accesos.Lector', on_delete=models.SET_NULL, null=True, blank=True)
     motivo = models.CharField(max_length=24, choices=Motivo.choices, blank=True)
     usuario = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True)
+    cita = models.ForeignKey('agenda.Cita', on_delete=models.SET_NULL, null=True, blank=True)
     tipo = models.CharField(max_length=10, choices=TIPOS)
     accion = models.CharField(max_length=20)  # EJ: ABRIR / CERRAR
     resultado = models.CharField(max_length=12, choices=RESULTADOS)

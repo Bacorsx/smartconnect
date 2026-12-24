@@ -4,6 +4,8 @@ from . import views
 
 urlpatterns = [
     path('', views.EventoListView.as_view(), name='evento_list'),
+    path('estacionamiento/', views.EstacionamientoView.as_view(), name='estacionamiento'),
+    path('estacionamiento/<int:pk>/liberar/', views.LiberarCupoView.as_view(), name='cupo_liberar'),
     path('analisis/', views.AnalisisView.as_view(), name='analisis'),
     path('analisis/datos.csv', views.AnalisisCsvView.as_view(), name='analisis_csv'),
     path('salas/<int:pk>/tomar/', views.TomarEncargoView.as_view(), name='encargo_tomar'),

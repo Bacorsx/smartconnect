@@ -10,15 +10,25 @@
     <div class="collapse navbar-collapse" id="mainNavbar">
       {% if user.rol == 'ADMIN' or user.rol == 'OPERADOR' %}
       <ul class="navbar-nav me-auto">
+        <li class="nav-item"><a class="nav-link" {% if actual == 'agenda' or 'cita' in actual %}aria-current="page"{% endif %} href="{% url 'agenda' %}">Agenda</a></li>
+        <li class="nav-item"><a class="nav-link" {% if 'paciente' in actual %}aria-current="page"{% endif %} href="{% url 'paciente_list' %}">Pacientes</a></li>
+        <li class="nav-item"><a class="nav-link" {% if actual == 'estacionamiento' %}aria-current="page"{% endif %} href="{% url 'estacionamiento' %}">Estacionamiento</a></li>
         <li class="nav-item"><a class="nav-link" {% if actual == 'evento_list' %}aria-current="page"{% endif %} href="{% url 'evento_list' %}">Historial</a></li>
-        <li class="nav-item"><a class="nav-link" {% if actual == 'analisis' %}aria-current="page"{% endif %} href="{% url 'analisis' %}">Análisis</a></li>
-        <li class="nav-item"><a class="nav-link" {% if 'turno' in actual %}aria-current="page"{% endif %} href="{% url 'turno_list' %}">Turnos</a></li>
-        <li class="nav-item"><a class="nav-link" {% if 'permiso' in actual %}aria-current="page"{% endif %} href="{% url 'permiso_list' %}">Permisos</a></li>
-        <li class="nav-item"><a class="nav-link" {% if 'departamento' in actual %}aria-current="page"{% endif %} href="{% url 'departamento_list' %}">Salas</a></li>
-        <li class="nav-item"><a class="nav-link" {% if 'sensor' in actual %}aria-current="page"{% endif %} href="{% url 'sensor_list' %}">Tarjetas</a></li>
-        {% if user.rol == 'ADMIN' %}
-        <li class="nav-item"><a class="nav-link" {% if 'usuario' in actual %}aria-current="page"{% endif %} href="{% url 'usuario_list' %}">Personas</a></li>
-        {% endif %}
+        <li class="nav-item"><a class="nav-link" {% if actual == 'analisis' or actual == 'indicadores' %}aria-current="page"{% endif %} href="{% url 'analisis' %}">Análisis</a></li>
+        <li class="nav-item dropdown">
+          <button class="nav-link dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false">Configurar</button>
+          <ul class="dropdown-menu">
+            <li><a class="dropdown-item" {% if 'turno' in actual %}aria-current="page"{% endif %} href="{% url 'turno_list' %}">Turnos</a></li>
+            <li><a class="dropdown-item" {% if 'permiso' in actual %}aria-current="page"{% endif %} href="{% url 'permiso_list' %}">Permisos</a></li>
+            <li><a class="dropdown-item" {% if 'departamento' in actual %}aria-current="page"{% endif %} href="{% url 'departamento_list' %}">Salas</a></li>
+            <li><a class="dropdown-item" {% if 'sensor' in actual %}aria-current="page"{% endif %} href="{% url 'sensor_list' %}">Tarjetas</a></li>
+            {% if user.rol == 'ADMIN' %}<li><a class="dropdown-item" {% if 'usuario' in actual %}aria-current="page"{% endif %} href="{% url 'usuario_list' %}">Personas</a></li>{% endif %}
+          </ul>
+        </li>
+      </ul>
+      {% elif user.is_authenticated %}
+      <ul class="navbar-nav me-auto">
+        <li class="nav-item"><a class="nav-link" {% if actual == 'agenda' %}aria-current="page"{% endif %} href="{% url 'agenda' %}">Mi agenda</a></li>
       </ul>
       {% endif %}
 

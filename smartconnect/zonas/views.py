@@ -50,5 +50,5 @@ class DepartamentoDeleteView(RolRequeridoMixin, DeleteView):
         try:
             return super().form_valid(form)
         except ProtectedError:
-            messages.error(self.request, 'La sala tiene tarjetas o lectores asociados. Desactívala en vez de eliminarla.')
+            messages.error(self.request, 'La sala tiene tarjetas, lectores o citas asociadas. Desactívala en vez de eliminarla.')
             return redirect(self.success_url)

@@ -26,6 +26,11 @@ class Departamento(models.Model):
         'minutos de anticipo', default=0, help_text='Cuánto antes del turno puede entrar el personal.',
     )
 
+    cupos = models.PositiveSmallIntegerField(
+        'cupos de estacionamiento', null=True, blank=True,
+        help_text='Déjalo vacío si la sala no controla cupos. Necesita un lector de salida que los libere.',
+    )
+
     class Meta:
         verbose_name = 'sala'
 

@@ -68,10 +68,10 @@ def leer(desde, hasta, zona_id=None):
         tipo='INTENTO', fecha_hora__gte=inicio_dia(desde), fecha_hora__lt=inicio_dia(hasta + timedelta(days=1)))
     if zona_id:
         eventos = eventos.filter(zona_id=zona_id)
-    campos = ('fecha_hora', 'zona_id', 'zona__nombre', 'uid_leido', 'usuario__name', 'resultado', 'motivo')
+    campos = ('fecha_hora', 'zona_id', 'zona__nombre', 'uid_leido', 'usuario__name', 'cita_id', 'resultado', 'motivo')
     return [
-        Fila(timezone.localtime(f), z, zn or 'Sala eliminada', uid, persona or 'Tarjeta sin persona', r == 'PERMITIDO', m)
-        for f, z, zn, uid, persona, r, m in eventos.order_by('fecha_hora', 'id').values_list(*campos)
+        Fila(timezone.localtime(f), z, zn or 'Sala eliminada', uid, persona or ('Paciente con cita' if cita else 'Tarjeta sin persona'), r == 'PERMITIDO', m)
+        for f, z, zn, uid, persona, cita, r, m in eventos.order_by('fecha_hora', 'id').values_list(*campos)
     ]
 
 
@@ -117,15 +117,23 @@ def por_motivo(filas):
     ]
 
 
+def _quien(fila):
+    if fila.persona != 'Tarjeta sin persona':
+        return fila.persona
+    return f'Tarjeta {fila.uid}' if fila.uid else 'Códigos de cita'
+
+
 def _rafagas(filas):
     """Tres o más rechazos de la misma tarjeta en diez minutos. Los seguidos forman una sola alerta."""
     grupos = defaultdict(list)
     for f in filas:
         # Con la clínica cerrada ya hay una alerta propia; no se avisa dos veces de lo mismo.
         if not f.permitido and not _esta_cerrada(f.momento):
-            grupos[f.uid].append(f)
+            # Los códigos errados no dejan identificador: se agrupan por lector de cada sala.
+            if f.uid or f.motivo == Motivo.CODIGO_NO_VALIDO:
+                grupos[f.uid or f'sala {f.zona_id}'].append(f)
     ventana = timedelta(minutes=RAFAGA_MINUTOS)
-    for uid, rechazos in grupos.items():
+    for rechazos in grupos.values():
         i = 0
         while i <= len(rechazos) - RAFAGA_RECHAZOS:
             fin = i + RAFAGA_RECHAZOS - 1
@@ -136,7 +144,7 @@ def _rafagas(filas):
                 fin += 1
             primero, n = rechazos[i], fin - i + 1
             minutos = max(1, round((rechazos[fin].momento - primero.momento).total_seconds() / 60))
-            quien = primero.persona if primero.persona != 'Tarjeta sin persona' else f'La tarjeta {uid}'
+            quien = _quien(primero)
             yield Alerta('RAFAGA', primero.momento, primero.zona, 
                          f'{quien}: {n} rechazos en {minutos} min. {_texto_motivo(primero.motivo)}.')
             i = fin + 1
@@ -151,9 +159,9 @@ def _clinica_cerrada(filas):
     for f in filas:
         if _esta_cerrada(f.momento):
             grupos[f.uid, f.zona_id, f.momento.date()].append(f)
-    for (uid, _, _), grupo in grupos.items():
+    for grupo in grupos.values():
         f = grupo[0]
-        quien = f.persona if f.persona != 'Tarjeta sin persona' else f'Tarjeta {uid}'
+        quien = _quien(f)
         entro = 'Entró' if any(g.permitido for g in grupo) else 'No entró'
         yield Alerta('CERRADA', f.momento, f.zona, f'{quien}: {len(grupo)} intento{"s" if len(grupo) > 1 else ""}. {entro}.')
 

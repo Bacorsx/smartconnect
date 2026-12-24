@@ -1,0 +1,21 @@
+{% extends 'base.html' %}
+{% block title %}Cita - SmartConnect{% endblock %}
+{% block content %}
+<div class="cabecera">
+  <h1>Cita de {{ object.paciente }}</h1>
+  <div class="d-flex gap-2">
+    <a class="btn btn-outline-secondary" href="{% url 'agenda' %}?dia={{ object.inicio|date:'Y-m-d' }}">Ver agenda</a>
+    {% if object.se_puede_editar %}<a class="btn btn-primary" href="{% url 'cita_update' object.pk %}">Modificar</a>{% endif %}
+  </div>
+</div>
+<dl class="ficha">
+  <dt>Cuándo</dt><dd>{{ object.inicio|date:"l j \d\e F, H:i"|capfirst }} a {{ object.fin|date:"H:i" }}</dd>
+  <dt>Con quién</dt><dd>{{ object.profesional.name }}, {{ object.box }}</dd>
+  <dt>Estado</dt><dd>{{ object.get_estado_display }}</dd>
+  <dt>Contacto</dt><dd>{{ object.paciente.telefono|default:"Sin teléfono" }}{% if object.paciente.correo %}, {{ object.paciente.correo }}{% endif %}</dd>
+  <dt>Código de acceso</dt><dd><strong class="codigo">{{ object.codigo }}</strong><br>
+    <span class="apoyo">Abre el estacionamiento de clientes y la recepción desde 45 minutos antes de la cita. En recepción también marca la llegada.</span></dd>
+  {% if object.llego_en %}<dt>Llegó</dt><dd>{{ object.llego_en|date:"H:i" }}</dd>{% endif %}
+  {% if object.atendido_en %}<dt>Atención</dt><dd>Desde las {{ object.atendido_en|date:"H:i" }}{% if object.terminado_en %} hasta las {{ object.terminado_en|date:"H:i" }}{% endif %}. Esperó {{ object.espera_minutos|floatformat:0 }} min.</dd>{% endif %}
+</dl>
+{% endblock %}

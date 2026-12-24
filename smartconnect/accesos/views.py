@@ -17,7 +17,7 @@ from zonas.models import Departamento
 
 from . import analisis, servicios
 from .forms import PermisoForm, RetiroForm, TurnoForm
-from .models import PermisoZona, Turno
+from .models import Estadia, PermisoZona, Turno
 
 GESTION = [UsuarioApp.ROL_ADMIN, UsuarioApp.ROL_OPERADOR]
 
@@ -120,6 +120,23 @@ class AnalisisCsvView(_AnalisisMixin, View):
             salida.writerow([f'{local:%Y-%m-%d}', f'{local:%H:%M:%S}', nombre, persona or '', resultado, motivo,
                              'si' if simulado else 'no'])
         return respuesta
+
+
+class EstacionamientoView(RolRequeridoMixin, TemplateView):
+    template_name = 'accesos/estacionamiento.html'
+    roles_permitidos = GESTION
+
+    def get_context_data(self, **kwargs):
+        return super().get_context_data(lugares=servicios.estado_estacionamientos(), **kwargs)
+
+
+class LiberarCupoView(RolRequeridoMixin, View):
+    roles_permitidos = GESTION
+
+    def post(self, request, pk):
+        servicios.liberar_cupo(get_object_or_404(Estadia, pk=pk))
+        messages.success(request, 'Cupo liberado.')
+        return redirect('estacionamiento')
 
 
 class TomarEncargoView(RolRequeridoMixin, View):

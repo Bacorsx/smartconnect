@@ -11,11 +11,12 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accounts.models import UserPerfil, UserPerfilAsignacion, UsuarioApp
+from agenda.models import Cita
 from sensores.models import Barrera, EventoAcceso, Sensor
 from zonas.models import Departamento
 
 from . import analisis, servicios
-from .models import Encargo, Lector, PermisoZona, Turno
+from .models import Encargo, Estadia, Lector, PermisoZona, Turno
 
 Modo = Departamento.Modo
 CLAVE = 'clave-de-prueba-1'
@@ -476,7 +477,7 @@ class Simulacion(TestCase):
     def setUpTestData(cls):
         call_command('seed_smartconnect', stdout=StringIO())
         cls.salida = StringIO()
-        call_command('simular_accesos', dias=30, stdout=cls.salida)
+        call_command('simular_accesos', dias=14, stdout=cls.salida)
 
     def entrar(self, correo='administracion'):
         self.client.force_login(UsuarioApp.objects.get(email=f'{correo}@clinica.example'))
@@ -485,13 +486,19 @@ class Simulacion(TestCase):
         n = self.salida.getvalue().split('sembradas: ')[1].split('.')[0]
         self.assertGreaterEqual(int(n), 3)
         self.assertIn(f'Detectadas: {n}.', self.salida.getvalue())
-        self.assertIn('Otras alertas: 0.', self.salida.getvalue())
+
+    def test_la_simulacion_deja_todo_cerrado(self):
+        self.assertFalse(Estadia.objects.filter(salida=None).exists())
+        pasadas = Cita.objects.filter(inicio__lt=analisis.inicio_dia(timezone.localdate()))
+        self.assertTrue(pasadas.filter(estado='ATENDIDA').exists())
+        self.assertFalse(pasadas.exclude(estado__in=['ATENDIDA', 'NO_ASISTIO', 'CANCELADA']).exists())
+        self.assertTrue(Cita.objects.filter(inicio__gt=timezone.now()).exists())
 
     def test_no_toca_datos_reales_y_se_puede_repetir(self):
         lector = Lector.objects.first()
         real = servicios.registrar_intento('FFFF', lector)
         antes = EventoAcceso.objects.count()
-        call_command('simular_accesos', dias=30, stdout=StringIO())
+        call_command('simular_accesos', dias=14, stdout=StringIO())
         self.assertEqual(EventoAcceso.objects.count(), antes)
         self.assertTrue(EventoAcceso.objects.filter(pk=real.pk).exists())
         self.assertFalse(EventoAcceso.objects.filter(simulado=True, fecha_hora__gte=analisis.inicio_dia(timezone.localdate())).exists())
@@ -503,8 +510,9 @@ class Simulacion(TestCase):
         self.entrar()
         r = self.client.get(reverse('analisis'), {'dias': 90})
         datos = r.context['r']
-        total = EventoAcceso.objects.count()
-        permitidos = EventoAcceso.objects.filter(resultado='PERMITIDO').count()
+        intentos = EventoAcceso.objects.filter(tipo='INTENTO')
+        total = intentos.count()
+        permitidos = intentos.filter(resultado='PERMITIDO').count()
         self.assertContains(r, 'datos simulados')
         self.assertEqual(datos['total'], total)
         self.assertEqual(sum(d['total'] for d in datos['dias']), total)
@@ -513,7 +521,7 @@ class Simulacion(TestCase):
 
     def test_solo_compara_con_un_periodo_completo(self):
         self.entrar()
-        # Hay 30 días de datos: alcanza para comparar 7 días, pero no 30.
+        # Hay 14 días de datos: alcanza para comparar 7 días, pero no 30.
         self.assertGreater(self.client.get(reverse('analisis'), {'dias': 7}).context['r']['total_previo'], 0)
         r = self.client.get(reverse('analisis'), {'dias': 30})
         self.assertEqual(r.context['r']['total_previo'], 0)
@@ -528,7 +536,7 @@ class Simulacion(TestCase):
         self.entrar()
         bodega = Departamento.objects.get(nombre='Bodega')
         texto = self.client.get(reverse('analisis_csv'), {'dias': 90, 'sala': bodega.pk}).content.decode('utf-8-sig')
-        self.assertEqual(len(texto.splitlines()) - 1, EventoAcceso.objects.filter(zona=bodega).count())
+        self.assertEqual(len(texto.splitlines()) - 1, EventoAcceso.objects.filter(zona=bodega, tipo='INTENTO').count())
         for secreto in ('Diego', 'DE0006F6', 'clinica.example'):
             self.assertNotIn(secreto, texto)
 

@@ -1,0 +1,23 @@
+{% extends 'base.html' %}
+{% block title %}Estacionamiento - SmartConnect{% endblock %}
+{% block content %}
+<h1 class="mb-4">Estacionamiento</h1>
+{% for l in lugares %}
+<section class="mb-5">
+  <h2 class="mt-0">{{ l.zona }}</h2>
+  <p>{% if l.libres %}<strong>{{ l.libres }} cupo{{ l.libres|pluralize }} libre{{ l.libres|pluralize }}</strong> de {{ l.zona.cupos }}{% else %}<strong class="marca no">Lleno</strong>, {{ l.ocupados }} vehículos para {{ l.zona.cupos }} cupos{% endif %}</p>
+  {% if l.adentro %}
+  <div class="table-responsive"><table class="table align-middle">
+    <thead><tr><th>Quién</th><th>Entrada</th><th></th></tr></thead>
+    <tbody>{% for e in l.adentro %}<tr>
+      <td>{% if e.usuario %}{{ e.usuario.name }}{% elif e.cita %}{{ e.cita.paciente }}, cita de las {{ e.cita.inicio|date:"H:i" }}{% else %}Sin registro{% endif %}</td>
+      <td class="text-nowrap">{{ e.entrada|date:"d-m-Y H:i" }}</td>
+      <td class="text-end"><form method="post" action="{% url 'cupo_liberar' e.pk %}">{% csrf_token %}<button class="btn btn-sm btn-outline-secondary">Liberar cupo</button></form></td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  <p class="apoyo">Libera un cupo solo si el vehículo ya no está y el lector de salida no lo registró.</p>
+  {% endif %}
+</section>
+{% empty %}<p>Ninguna sala controla cupos. Para activarlo, indica los cupos al editar el estacionamiento en Salas.</p>
+{% endfor %}
+{% endblock %}
