@@ -1,0 +1,95 @@
+name: Pruebas
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Un cambio nuevo cancela la revisión del anterior.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  # Valores inventados: solo existen durante la prueba.
+  SECRET_KEY: clave-ficticia-solo-para-las-pruebas-automaticas
+  ALLOWED_HOSTS: localhost
+  PYTHONIOENCODING: utf-8
+
+jobs:
+  api:
+    name: API con ${{ matrix.base }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        base: [sqlite, mysql]
+    services:
+      mysql:
+        # La combinación con SQLite no necesita MySQL: una imagen vacía no inicia el servicio.
+        image: ${{ matrix.base == 'mysql' && 'mysql:8.0' || '' }}
+        env:
+          MYSQL_ROOT_PASSWORD: solo-pruebas
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -psolo-pruebas"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    env:
+      DB_ENGINE: ${{ matrix.base }}
+      DB_USER: root
+      DB_PASSWORD: solo-pruebas
+      DB_HOST: 127.0.0.1
+    defaults:
+      run:
+        working-directory: smartconnect
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Instalar dependencias
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq default-libmysqlclient-dev pkg-config
+          pip install -r ../requirements.txt coverage==7.6.1
+      - name: Revisar que no falten migraciones
+        if: matrix.base == 'sqlite'
+        run: python manage.py makemigrations --check --dry-run
+      - name: Ejecutar pruebas
+        env:
+          DB_NAME: ${{ matrix.base == 'mysql' && 'smartconnect' || '' }}
+        run: coverage run --source=. --omit='*/migrations/*,*/test*.py,manage.py' manage.py test
+      - name: Mostrar cobertura
+        run: |
+          echo "### Cobertura con ${{ matrix.base }}: $(coverage report --format=total) %" >> "$GITHUB_STEP_SUMMARY"
+          coverage report --skip-covered
+
+  app:
+    name: App web
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: appweb
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: appweb/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - name: Revisar que la versión compilada esté al día
+        run: |
+          if [ -n "$(git status --porcelain ../smartconnect/static/app)" ]; then
+            git status --short ../smartconnect/static/app
+            echo "::error::La app cambió, pero falta subir el resultado de npm run build."
+            exit 1
+          fi

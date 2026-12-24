@@ -1,5 +1,7 @@
 # SmartConnect
 
+[![Pruebas](https://github.com/Bacorsx/smartconnect/actions/workflows/pruebas.yml/badge.svg)](https://github.com/Bacorsx/smartconnect/actions/workflows/pruebas.yml)
+
 Gestión y control de acceso para una clínica dental **ficticia**: puertas con tarjeta RFID, turnos, pacientes, citas y estacionamiento. Cada lector consulta una API que decide si la persona puede entrar, según la sala, su permiso y su turno. Todo intento queda registrado con su motivo.
 
 Hecho con Django 5, Django REST Framework, JWT, MySQL (o SQLite para probar), Bootstrap 5 y una app web instalable en React.
@@ -214,7 +216,11 @@ Ingreso: `POST /api/auth/login/` con `email` y `password`. Luego, cabecera `Auth
 python manage.py test
 ```
 
-Cubren las reglas de acceso, el traspaso, la clave del lector, las órdenes a los equipos, la app, los permisos por perfil, el bloqueo de cuentas, las alertas, la agenda, el estacionamiento, la simulación y las pantallas.
+Son 149 y cubren las reglas de acceso, el traspaso, la clave del lector, las órdenes a los equipos, la app, los permisos por perfil, el bloqueo de cuentas, las alertas, la agenda, el estacionamiento, la simulación y las pantallas.
+
+En cada cambio, GitHub las ejecuta con SQLite y con MySQL 8.0, revisa que no falten migraciones y comprueba que la app compilada esté al día. La configuración está en [`pruebas.yml`](.github/workflows/pruebas.yml).
+
+Seis pruebas necesitan MySQL y con SQLite se omiten: ponen a 8 personas a actuar en el mismo instante sobre el último cupo, la misma hora o la misma puerta. Encontraron un error real: dos vehículos podían tomar el último cupo, porque la hora se anotaba antes de esperar el turno en la base. Ahora se bloquea la sala primero y se mira la hora después.
 
 ## Estructura
 

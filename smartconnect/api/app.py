@@ -36,7 +36,7 @@ def inicio(request):
         'citas': CitaSerializer(citas if gestion else mias, many=True, context={'request': request}).data,
     }
     if gestion:
-        equipos.cerrar_vencidas(ahora)
+        equipos.cerrar_vencidas()
         datos['clinica'] = {
             'salas': [{'id': s['zona'].pk, 'nombre': s['zona'].nombre, 'estado': s['clase'], 'texto': s['texto'],
                        'atiende': s['zona'].atiende_pacientes, 'libres': s['libres'], 'cupos': s['zona'].cupos}

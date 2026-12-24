@@ -103,9 +103,14 @@ def decidir_persona(usuario, zona, ahora):
     return no(Motivo.SIN_ENCARGADO)
 
 
-def _bloquear(zona):
-    # MySQL no aplica restricciones únicas condicionales. Bloquear la fila de la sala
-    # evita que dos lecturas simultáneas dejen dos encargados.
+def bloquear(zona):
+    """Hace que las acciones sobre una sala ocurran de a una. Se llama dentro de una transacción.
+
+    La hora se consulta siempre DESPUÉS de bloquear. Si se anota antes, quien espera su turno
+    llega con una hora vieja, y lo que hizo la persona anterior le parece del futuro: así
+    entraban dos vehículos al último cupo.
+    MySQL no aplica restricciones únicas condicionales, por eso no basta con la base.
+    """
     return Departamento.objects.select_for_update().get(pk=zona.pk)
 
 
@@ -115,8 +120,8 @@ def registrar_intento(uid, lector, ahora=None, simulado=False):
 
     `ahora` y `simulado` existen para el simulador; un lector real nunca los envía.
     """
+    zona = bloquear(lector.zona)
     ahora = ahora or timezone.now()
-    zona = _bloquear(lector.zona)
     uid = uid.strip().upper()
     tarjeta = Sensor.objects.select_related('usuario').filter(uid__iexact=uid).first()
     usuario = tarjeta.usuario if tarjeta else None
@@ -127,7 +132,7 @@ def registrar_intento(uid, lector, ahora=None, simulado=False):
 @transaction.atomic
 def registrar_solicitud(usuario, lector, ahora):
     """Igual que una lectura de tarjeta, pero la persona se identificó con su sesión en la app."""
-    zona = _bloquear(lector.zona)
+    zona = bloquear(lector.zona)
     decision = _aplicar(decidir_persona(usuario, zona, ahora), zona, usuario, ahora)
     return _registrar(decision, zona, lector, ahora, False, usuario=usuario, detalle='Desde la app')
 
@@ -182,8 +187,8 @@ def registrar_codigo(codigo, lector, ahora=None, simulado=False, detalle=''):
     from agenda.models import Cita
     from agenda.servicios import cambiar_estado
 
+    zona = bloquear(lector.zona)
     ahora = ahora or timezone.now()
-    zona = _bloquear(lector.zona)
     cita = Cita.objects.filter(codigo=codigo.strip().upper()).first()
     decision = decidir_cita(cita, zona, ahora)
     if decision.permitido and not _ocupar_cupo(zona, ahora, simulado, cita=cita):
@@ -218,8 +223,8 @@ def registrar_salida(lector, uid='', codigo='', ahora=None, simulado=False):
     """Salir siempre se permite. Si no se sabe quién sale, se libera el cupo ocupado hace más tiempo."""
     from agenda.models import Cita
 
+    zona = bloquear(lector.zona)
     ahora = ahora or timezone.now()
-    zona = _bloquear(lector.zona)
     uid = uid.strip().upper()
     tarjeta = Sensor.objects.select_related('usuario').filter(uid__iexact=uid).first() if uid else None
     cita = Cita.objects.filter(codigo=codigo.strip().upper()).first() if codigo else None
@@ -270,8 +275,8 @@ def _iniciar_encargo(zona, usuario, ahora, simulado=False):
 
 @transaction.atomic
 def tomar_encargo(zona, usuario):
+    zona = bloquear(zona)
     ahora = timezone.now()
-    zona = _bloquear(zona)
     if zona.modo != Departamento.Modo.ENCARGADO or not zona.is_active:
         raise ValidationError('Esta sala no abre con encargado.')
     if not puede_encargar(usuario, zona, ahora):
@@ -284,8 +289,8 @@ def tomar_encargo(zona, usuario):
 @transaction.atomic
 def retirar_encargo(zona, actor, traspasar_a=None, sala_vacia=False, ahora=None):
     """El encargado no puede retirarse sin traspasar la sala o confirmar que quedó vacía."""
+    zona = bloquear(zona)
     ahora = ahora or timezone.now()
-    zona = _bloquear(zona)
     encargo = encargo_abierto(zona, ahora)
     if encargo is None:
         raise ValidationError('Esta sala no tiene encargado.')

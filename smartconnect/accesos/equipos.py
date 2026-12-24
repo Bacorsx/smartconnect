@@ -11,6 +11,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from sensores.models import EventoAcceso
+from zonas.models import Departamento
 
 from . import servicios
 from .models import Alerta, Lector, Orden
@@ -59,14 +60,23 @@ def _crear_orden(evento, ahora, entregada=False):
         estado=Estado.ENTREGADA if entregada else Estado.PENDIENTE, entregada=ahora if entregada else None)
 
 
-@transaction.atomic
-def cerrar_vencidas(ahora=None):
-    """Cierra las órdenes que ya no pueden cumplirse. Se llama al usarlas, sin un proceso aparte."""
-    ahora = ahora or timezone.now()
-    atrasadas = Orden.objects.select_related('evento', 'equipo').filter(
+def _atrasadas(ahora):
+    return Orden.objects.filter(
         Q(estado=Estado.PENDIENTE, vence__lte=ahora)
         | Q(estado=Estado.ENTREGADA, entregada__lte=ahora - ESPERA_RESPUESTA))
-    for orden in atrasadas:
+
+
+def cerrar_vencidas():
+    """Cierra las órdenes que ya no pueden cumplirse. Se llama al mostrar el estado, sin un proceso aparte."""
+    for zona in Departamento.objects.filter(lectores__ordenes__in=_atrasadas(timezone.now())).distinct():
+        with transaction.atomic():
+            servicios.bloquear(zona)
+            _cerrar_vencidas_de(zona, timezone.now())
+
+
+def _cerrar_vencidas_de(zona, ahora):
+    """Con la sala ya bloqueada."""
+    for orden in _atrasadas(ahora).filter(equipo__zona=zona).select_related('evento', 'equipo'):
         if orden.estado == Estado.PENDIENTE:
             if _pasar(orden, [Estado.PENDIENTE], Estado.VENCIDA, terminada=ahora):
                 servicios.deshacer_cupo(orden.evento)
@@ -78,8 +88,9 @@ def cerrar_vencidas(ahora=None):
 @transaction.atomic
 def atender_lectura(equipo, uid='', codigo=''):
     """Tarjeta o código leído en la puerta. La orden va en la misma respuesta, sin esperar otro aviso."""
+    zona = servicios.bloquear(equipo.zona)
     ahora = timezone.now()
-    cerrar_vencidas(ahora)
+    _cerrar_vencidas_de(zona, ahora)
     if equipo.sentido == Lector.Sentido.SALIDA:
         evento = servicios.registrar_salida(equipo, uid=uid, codigo=codigo, ahora=ahora)
     elif codigo:
@@ -101,9 +112,10 @@ def solicitar_apertura(equipo, usuario=None, codigo='', manual=False):
     presionar antes el botón de la puerta: así nadie la abre por error desde otra parte.
     `manual` es la apertura de un administrador, sin botón ni reglas. Queda registrada con su nombre.
     """
+    zona = servicios.bloquear(equipo.zona)
     ahora = timezone.now()
-    cerrar_vencidas(ahora)
-    equipo = Lector.objects.select_related('zona').select_for_update().get(pk=equipo.pk)
+    _cerrar_vencidas_de(zona, ahora)
+    equipo = Lector.objects.select_related('zona').get(pk=equipo.pk)
     if not equipo.activo or not equipo.controla_cierre:
         raise ValidationError('Este equipo no abre puertas.')
     if manual and usuario.rol != usuario.ROL_ADMIN:
@@ -132,10 +144,11 @@ def solicitar_apertura(equipo, usuario=None, codigo='', manual=False):
 @transaction.atomic
 def confirmar(equipo, orden_id, abrio):
     """El equipo informa el resultado. Repetir la misma confirmación no cambia nada."""
+    servicios.bloquear(equipo.zona)
+    ahora = timezone.now()
     orden = Orden.objects.select_related('evento').filter(pk=orden_id, equipo=equipo).first()
     if orden is None:
         raise Orden.DoesNotExist
-    ahora = timezone.now()
     final = Estado.EJECUTADA if abrio else Estado.FALLIDA
     if _pasar(orden, [Estado.ENTREGADA, Estado.SIN_RESPUESTA], final, terminada=ahora):
         if not abrio:
@@ -152,9 +165,10 @@ def confirmar(equipo, orden_id, abrio):
 @transaction.atomic
 def latido(equipo, puerta='', boton_salida=False, timbre=False):
     """El equipo dice cómo está la puerta y recibe la orden que tenga pendiente, si hay una."""
+    zona = servicios.bloquear(equipo.zona)
     ahora = timezone.now()
-    cerrar_vencidas(ahora)
-    equipo = Lector.objects.select_for_update().get(pk=equipo.pk)
+    _cerrar_vencidas_de(zona, ahora)
+    equipo = Lector.objects.get(pk=equipo.pk)
     if timbre:
         equipo.timbre = ahora
         equipo.save(update_fields=['timbre'])

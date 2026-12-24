@@ -10,7 +10,7 @@ from sensores.models import EventoAcceso
 from simulador.placa import Placa
 from zonas.models import Departamento
 
-from . import equipos
+from . import equipos, servicios
 from .models import Alerta, Encargo, Estadia, Lector, Orden
 from .tests import Base, clave_rapida, hora
 
@@ -257,6 +257,19 @@ class CuposSinMovimiento(BaseEquipos):
         self.assertEqual(self.adentro(), 1)
         self.mover(self.k_salida, True)
         self.assertEqual(self.adentro(), 0)
+
+    def test_la_hora_se_mira_con_la_sala_bloqueada(self):
+        """Otro vehículo toma el último cupo mientras este espera su turno en la base."""
+        original = servicios.bloquear
+
+        def espera(zona):
+            self.pasan(1)
+            Estadia.objects.get_or_create(zona=zona, usuario=self.relevo, defaults={'entrada': self.ahora})
+            return original(zona)
+
+        with mock.patch.object(servicios, 'bloquear', espera):
+            r = self.placa('acceso/', self.k_entrada, uid='AA01')
+        self.assertEqual((r.status_code, r.json()['motivo']), (403, 'SIN_CUPO'))
 
     def test_orden_vencida_devuelve_el_cupo(self):
         self.latido(self.k_entrada)
