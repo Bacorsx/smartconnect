@@ -1,0 +1,4 @@
+# Se usan dentro de Linux: con saltos de línea de Windows fallan.
+*.sh text eol=lf
+Caddyfile text eol=lf
+Dockerfile text eol=lf

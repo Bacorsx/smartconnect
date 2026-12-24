@@ -78,6 +78,44 @@ Quita `DB_ENGINE` y agrega `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST` y `DB_
 
 `migrate` conserva tus registros, pero todas las salas quedan como **Solo autorizados**. Nadie entra hasta que crees permisos y turnos. El antiguo `/api/login/` se eliminó; usa `/api/auth/login/`.
 
+## Publicarlo en un servidor
+
+Necesitas un servidor Linux con Docker y un dominio que apunte a él. Todo parte con dos comandos:
+
+```bash
+sh despliegue/crear_env.sh clinica.example.cl   # crea .env con claves al azar, sin mostrarlas
+docker compose up -d --build --wait
+```
+
+| Contenedor | Qué hace |
+|---|---|
+| `web` | Única entrada desde internet. Obtiene y renueva solo el certificado HTTPS |
+| `app` | Aplica las migraciones y atiende la web, la API y la app |
+| `db` | MySQL 8.0, sin acceso desde internet |
+| `respaldo` | Copia la base cada 6 horas y conserva cerca de un mes |
+
+Crea la primera cuenta de administración y revisa el sitio desde afuera:
+
+```bash
+docker compose exec app python manage.py createsuperuser
+sh despliegue/comprobar.sh clinica.example.cl
+```
+
+Para ensayarlo en tu computador usa `localhost` como dominio. El navegador advertirá que el certificado es propio; es lo esperado.
+
+**Errores:** `docker compose logs app`. **Estado:** `docker compose ps`; un contenedor en `unhealthy` necesita atención, y `respaldo` pasa a ese estado si lleva más de un día sin una copia correcta.
+
+### Recuperar un respaldo
+
+```bash
+docker compose exec respaldo ls -l /respaldos
+docker compose exec respaldo bash /scripts/restaurar.sh clinica-dia-15.sql.gz
+```
+
+El respaldo se carga en una base **nueva** y el comando muestra una línea `DB_NAME=...`. Déjala en `.env` y ejecuta `docker compose up -d`. La base anterior queda intacta, por si hay que volver.
+
+Los respaldos quedan en el mismo servidor: copia algunos a otro lugar, porque si se pierde el servidor también se pierden. Contienen datos de pacientes, así que guárdalos cifrados.
+
 ## Datos simulados y análisis
 
 ```powershell
@@ -216,15 +254,17 @@ Ingreso: `POST /api/auth/login/` con `email` y `password`. Luego, cabecera `Auth
 python manage.py test
 ```
 
-Son 149 y cubren las reglas de acceso, el traspaso, la clave del lector, las órdenes a los equipos, la app, los permisos por perfil, el bloqueo de cuentas, las alertas, la agenda, el estacionamiento, la simulación y las pantallas.
+Son 155 y cubren las reglas de acceso, el traspaso, la clave del lector, las órdenes a los equipos, la app, los permisos por perfil, el bloqueo de cuentas, las alertas, la agenda, el estacionamiento, la simulación y las pantallas.
 
-En cada cambio, GitHub las ejecuta con SQLite y con MySQL 8.0, revisa que no falten migraciones y comprueba que la app compilada esté al día. La configuración está en [`pruebas.yml`](.github/workflows/pruebas.yml).
+En cada cambio, GitHub las ejecuta con SQLite y con MySQL 8.0, revisa que no falten migraciones y comprueba que la app compilada esté al día. También levanta la instalación completa con Docker, la revisa por HTTPS y recupera la clínica desde un respaldo. La configuración está en [`pruebas.yml`](.github/workflows/pruebas.yml).
 
 Seis pruebas necesitan MySQL y con SQLite se omiten: ponen a 8 personas a actuar en el mismo instante sobre el último cupo, la misma hora o la misma puerta. Encontraron un error real: dos vehículos podían tomar el último cupo, porque la hora se anotaba antes de esperar el turno en la base. Ahora se bloquea la sala primero y se mira la hora después.
 
 ## Estructura
 
 ```
+compose.yaml    instalación con Docker
+despliegue/     HTTPS, claves, respaldos y comprobación del sitio
 appweb/         código de la app en React
 smartconnect/
 ├── accesos/    reglas, permisos, turnos, encargados, equipos, simulación y análisis
@@ -240,5 +280,5 @@ smartconnect/
 ## Pendiente
 
 - Conectar la placa ESP8266 real a esta API (hoy usa un servicio PHP aparte).
-- Publicar con HTTPS para instalar la app en teléfonos.
+- Elegir dónde publicarlo, para instalar la app en teléfonos.
 - Sensores de uso de las salas, para comparar el uso real con la agenda.

@@ -43,7 +43,12 @@ class CustomUserManager(BaseUserManager):
             raise ValueError('Superusuario debe tener is_staff=True.')
         if extra_fields.get('is_superuser') is not True:
             raise ValueError('Superusuario debe tener is_superuser=True.')
-        return self.create_user(email, name, password, **extra_fields)
+        user = self.create_user(email, name, password, **extra_fields)
+        # Sin perfil no podría administrar la clínica, y en una instalación nueva nadie más se lo daría.
+        perfil, _ = UserPerfil.objects.get_or_create(nombre=user.ROL_ADMIN)
+        user.active_asignacion = UserPerfilAsignacion.objects.create(user=user, perfil=perfil)
+        user.save()
+        return user
 
 # ============== Perfil (rol) ==============
 

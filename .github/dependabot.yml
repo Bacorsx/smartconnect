@@ -1,0 +1,19 @@
+# Cada mes, GitHub propone en un solo cambio las versiones nuevas. Las pruebas dicen si se puede aceptar.
+# Las fallas de seguridad se avisan aparte, si activas las alertas de Dependabot en el repositorio.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /
+    schedule: {interval: monthly}
+    groups: {python: {patterns: ['*']}}
+    ignore:
+      # Los saltos grandes se hacen a mano, leyendo qué cambió.
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']
+  - package-ecosystem: npm
+    directory: /appweb
+    schedule: {interval: monthly}
+    groups: {app: {patterns: ['*']}}
+    ignore:
+      - dependency-name: '*'
+        update-types: ['version-update:semver-major']

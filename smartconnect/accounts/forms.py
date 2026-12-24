@@ -1,5 +1,6 @@
 from django import forms
 from django.contrib.auth.forms import AuthenticationForm
+from django.contrib.auth.password_validation import validate_password
 from django.utils import timezone
 
 from .models import UsuarioApp, UserPerfil, UserPerfilAsignacion
@@ -73,8 +74,11 @@ class UsuarioForm(BootstrapModelForm):
         if pwd or pwd2:
             if pwd != pwd2:
                 raise forms.ValidationError("Las contraseñas no coinciden.")
-            if pwd and len(pwd) < 8:
-                raise forms.ValidationError("La contraseña debe tener mínimo 8 caracteres.")
+            # Rechaza claves cortas, comunes o parecidas al nombre (AUTH_PASSWORD_VALIDATORS).
+            try:
+                validate_password(pwd, UsuarioApp(email=cleaned.get('email', ''), name=cleaned.get('name', '')))
+            except forms.ValidationError as e:
+                self.add_error('password', e)
 
         return cleaned
 

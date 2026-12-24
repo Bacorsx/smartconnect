@@ -35,6 +35,21 @@ DEBUG = os.getenv("DEBUG", "False") == "True"
 
 ALLOWED_HOSTS = os.getenv("ALLOWED_HOSTS", "").split(",")
 
+# Con HTTPS=True el sitio exige conexión cifrada. Actívalo solo detrás de un servidor
+# (aquí, Caddy) que reciba el HTTPS y escriba X-Forwarded-Proto: Django confía en ese dato.
+HTTPS = os.getenv("HTTPS", "False") == "True"
+if HTTPS:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_SSL_REDIRECT = True
+    SECURE_REDIRECT_EXEMPT = [r'^api/health/$']  # Docker la consulta desde dentro, sin HTTPS
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    # El navegador recuerda usar solo HTTPS por este tiempo, y no se puede deshacer desde el servidor.
+    # Parte en una hora; súbelo cuando el sitio lleve unos días estable.
+    SECURE_HSTS_SECONDS = int(os.getenv("HSTS_SECONDS", "3600"))
+    # No se extiende a subdominios ni a la lista de los navegadores: afectaría a otros sitios del dominio.
+    SILENCED_SYSTEM_CHECKS = ['security.W005', 'security.W021']
+
 
 # Application definition
 
@@ -59,6 +74,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'whitenoise.middleware.WhiteNoiseMiddleware',  # estilos y app web cuando DEBUG=False
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -126,6 +142,7 @@ AUTHENTICATION_BACKENDS = ['accounts.backends.BloqueoBackend']
 AUTH_PASSWORD_VALIDATORS = [
     {
         'NAME': 'django.contrib.auth.password_validation.UserAttributeSimilarityValidator',
+        'OPTIONS': {'user_attributes': ('email', 'name')},
     },
     {
         'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator',
@@ -157,9 +174,23 @@ USE_TZ = True
 STATIC_URL =  "/static/"
 STATICFILES_DIRS = [BASE_DIR / 'static']
 STATIC_ROOT = BASE_DIR / 'staticfiles'
+STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'whitenoise.storage.CompressedStaticFilesStorage'},
+}
 
 MEDIA_URL = os.getenv("MEDIA_URL", "/media/")
 MEDIA_ROOT = BASE_DIR / 'media'
+
+# Sin esto, con DEBUG=False los errores no se escriben en ninguna parte.
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {'simple': {'format': '{asctime} {levelname} {name}: {message}', 'style': '{'}},
+    'handlers': {'consola': {'class': 'logging.StreamHandler', 'formatter': 'simple'}},
+    'root': {'handlers': ['consola'], 'level': 'WARNING'},
+    'loggers': {'django': {'handlers': ['consola'], 'level': 'WARNING', 'propagate': False}},
+}
 
 # Bootstrap llama "danger" a lo que Django llama "error".
 MESSAGE_TAGS = {messages.ERROR: 'danger'}

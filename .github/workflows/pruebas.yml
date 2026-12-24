@@ -93,3 +93,35 @@ jobs:
             echo "::error::La app cambió, pero falta subir el resultado de npm run build."
             exit 1
           fi
+
+  instalacion:
+    name: Instalación con Docker
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Crear claves al azar para esta prueba
+        run: sh despliegue/crear_env.sh localhost
+      - name: Levantar base, aplicación, HTTPS y respaldos
+        run: docker compose up -d --build --wait --wait-timeout 240
+      - name: Revisar el sitio desde afuera
+        run: sh despliegue/comprobar.sh localhost
+      - name: Revisar los ajustes de seguridad de Django
+        run: docker compose exec -T app python manage.py check --deploy --fail-level WARNING
+      - name: Recuperar la clínica desde un respaldo
+        run: |
+          contar() { docker compose exec -T app python manage.py shell -v 0 -c "from accounts.models import UsuarioApp as U; print(U.objects.count())"; }
+          docker compose exec -T app python manage.py seed_smartconnect
+          antes=$(contar)
+          docker compose exec -T respaldo bash /scripts/respaldar.sh
+          archivo=$(docker compose exec -T respaldo ls /respaldos | grep clinica-dia)
+          docker compose exec -T respaldo bash /scripts/restaurar.sh "$archivo" | tee salida.txt
+          grep '^DB_NAME=' salida.txt >> .env
+          docker compose up -d --wait --wait-timeout 120
+          despues=$(contar)
+          echo "Personas antes: $antes. Personas en la base recuperada: $despues."
+          [ "$antes" -gt 0 ] && [ "$antes" = "$despues" ]
+          sh despliegue/comprobar.sh localhost
+      - name: Mostrar registros si algo falla
+        if: failure()
+        run: docker compose ps -a; docker compose logs --tail 60

@@ -1,6 +1,8 @@
+import logging
 from datetime import timedelta
 
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import DatabaseError, connection
 from django.http import Http404
 from django.utils import timezone
 from django.utils.dateparse import parse_date
@@ -41,12 +43,21 @@ from .serializers import (
 )
 from .permissions import EsGestion, IsAdminOrReadOnly
 
+logger = logging.getLogger(__name__)
+
 
 # ---------- Endpoints informativos ----------
 
 @api_view(['GET'])
 @permission_classes([permissions.AllowAny])
 def health(request):
+    """Responde 503 si la base no contesta: un sitio sin base no está sano."""
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT 1')
+    except DatabaseError:
+        logger.exception('La base de datos no responde')
+        return Response({"status": "sin base de datos"}, status=503)
     return Response({"status": "ok"})
 
 

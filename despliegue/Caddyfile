@@ -1,0 +1,5 @@
+# Con un dominio real, Caddy pide el certificado y pasa de HTTP a HTTPS sin configurar nada más.
+# Con "localhost" usa un certificado propio, que el navegador marcará como no confiable.
+{$DOMINIO} {
+	reverse_proxy app:8000
+}

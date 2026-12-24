@@ -1,0 +1,11 @@
+# Solo entra lo que la aplicación necesita. Así ninguna clave queda dentro de la imagen.
+*
+!requirements.txt
+!smartconnect
+**/.env
+**/*.env
+**/__pycache__
+**/*.sqlite3
+smartconnect/media
+smartconnect/staticfiles
+smartconnect/simulador
