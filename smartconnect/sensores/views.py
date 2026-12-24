@@ -2,8 +2,8 @@ from django.urls import reverse_lazy
 from django.views.generic import ListView, CreateView, UpdateView, DeleteView
 from accounts.mixins import RolRequeridoMixin
 from accounts.models import UsuarioApp
-from .models import Sensor, Barrera
-from .forms import SensorForm, BarreraForm
+from .models import Sensor
+from .forms import SensorForm
 
 class SensorListView(RolRequeridoMixin, ListView):
     queryset = Sensor.objects.select_related('departamento', 'usuario').order_by('uid')

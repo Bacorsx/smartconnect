@@ -7,6 +7,8 @@ from rest_framework_simplejwt.views import (
     TokenRefreshView,
 )
 
+from . import sesion
+
 
 class LoginView(TokenObtainPairView):
     # Forzamos que este endpoint siempre permita acceso sin autenticación previa
@@ -16,5 +18,9 @@ class LoginView(TokenObtainPairView):
 urlpatterns = [
     # IMPORTANTÍSIMO: marcar la vista como csrf_exempt
     path('login/', csrf_exempt(LoginView.as_view()), name='jwt_login'),
+    # Para la app web: el token de renovación viaja en una cookie que JavaScript no puede leer.
+    path('app/login/', sesion.entrar, name='app_entrar'),
+    path('app/refresh/', sesion.renovar, name='app_renovar'),
+    path('app/logout/', sesion.salir, name='app_salir'),
     path('refresh/', csrf_exempt(TokenRefreshView.as_view()), name='jwt_refresh'),
 ]

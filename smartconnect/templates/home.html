@@ -3,8 +3,11 @@
 
 {% block content %}
 <div class="cabecera">
-  <h1>{% if gestion %}Estado de las salas{% else %}Mis salas{% endif %}</h1>
-  {% if gestion %}<span class="apoyo">Hoy: {{ total }} intento{{ total|pluralize }} de acceso, {{ rechazados }} rechazado{{ rechazados|pluralize }}</span>{% endif %}
+  <div>
+    <h1>{% if gestion %}La clínica ahora{% else %}Mis salas{% endif %}</h1>
+    {% if gestion %}<p class="mb-0 mt-1">{{ hoy|date:"l j \d\e F"|capfirst }}: {{ en_atencion }} en atención, {{ espera|length }} en espera, {{ por_llegar }} por llegar</p>{% endif %}
+  </div>
+  {% if gestion %}<a class="btn btn-primary" href="{% url 'cita_create' %}">Agendar cita</a>{% endif %}
 </div>
 
 {% if gestion and alertas %}
@@ -13,26 +16,41 @@
 </div>
 {% endif %}
 
+{% if gestion and alertas_equipos %}
+<p class="aviso-equipos"><strong>{{ alertas_equipos }} alerta{{ alertas_equipos|pluralize }} de puertas sin revisar.</strong> <a href="{% url 'equipos' %}">Ver equipos</a></p>
+{% endif %}
+
 <ul class="salas">
-  {% for s in salas %}
-  <li class="sala {{ s.clase }}">
-    <strong>{{ s.zona }}</strong>
+  {% for s in boxes %}
+  <li class="sala {% if s.actual %}ocupada{% else %}{{ s.clase }}{% endif %}">
+    <strong class="sala-nombre">{{ s.zona }}</strong>
+    {% if s.actual %}<span class="sala-paciente">Atendiendo a {{ s.actual.paciente }} desde las {{ s.actual.atendido_en|date:"H:i" }}</span>{% endif %}
     <span class="estado">{{ s.texto }}</span>
-    {% if s.libres is not None %}<span class="estado">{{ s.libres }} de {{ s.zona.cupos }} cupos libres</span>{% endif %}
-    {% if s.puede_tomar %}
-      <form method="post" action="{% url 'encargo_tomar' s.zona.pk %}">{% csrf_token %}<button class="btn btn-sm btn-primary">Quedar a cargo</button></form>
-    {% elif s.puede_retirar %}
-      <a class="btn btn-sm btn-outline-secondary" href="{% url 'encargo_retirar' s.zona.pk %}">Marcar retiro</a>
-    {% endif %}
+    {% if s.proxima %}<span class="estado">{% if s.proxima.estado == 'EN_ESPERA' %}En espera{% else %}Próxima cita{% endif %}: {{ s.proxima.inicio|date:"H:i" }}, {{ s.proxima.paciente }}</span>{% endif %}
+    {% include 'includes/_encargo.html' %}
   </li>
   {% empty %}
-  <li class="apoyo">{% if gestion %}Aún no hay salas. Créalas en el menú Salas.{% else %}No tienes salas a cargo.{% endif %}</li>
+  <li class="apoyo">{% if gestion %}Ninguna sala atiende pacientes. Marca los boxes en Configurar, Salas.{% else %}No tienes salas a cargo.{% endif %}</li>
   {% endfor %}
 </ul>
 
 {% if gestion %}
+{% include 'agenda/_espera.html' with volver='inicio' %}
+
+<h2>Otras salas</h2>
+<ul class="otras">
+  {% for s in otras %}
+  <li>
+    <strong>{{ s.zona }}</strong>
+    <span class="{% if s.clase == 'alerta' %}marca no{% elif s.clase == 'abierta' %}abierta{% endif %}">{{ s.texto }}</span>
+    <span>{% if s.libres is not None %}<span class="cupos" aria-hidden="true">{% for ocupado in s.marcas %}<i{% if ocupado %} class="si"{% endif %}></i>{% endfor %}</span>{{ s.libres }} de {{ s.zona.cupos }} libres{% endif %}</span>
+    <span class="otras-accion">{% include 'includes/_encargo.html' %}</span>
+  </li>
+  {% endfor %}
+</ul>
+
 <h2>Últimos accesos</h2>
+<p class="apoyo">Hoy: {{ total }} intento{{ total|pluralize }}, {{ rechazados }} rechazado{{ rechazados|pluralize }}. <a href="{% url 'evento_list' %}">Ver historial completo</a></p>
 {% include 'accesos/_eventos.html' %}
-<a href="{% url 'evento_list' %}">Ver historial completo</a>
 {% endif %}
 {% endblock %}

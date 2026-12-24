@@ -4,16 +4,65 @@
 <div class="cabecera">
   <div>
     <h1>{% if gestion %}Agenda{% else %}Mi agenda{% endif %}</h1>
-    <p class="mb-0 mt-1">{{ dia|date:"l j \d\e F \d\e Y"|capfirst }}{% if citas %} <span class="apoyo">· {{ en_espera }} en espera, {{ en_atencion }} en atención</span>{% endif %}</p>
+    <p class="mb-0 mt-1">{{ dia|date:"l j \d\e F \d\e Y"|capfirst }}</p>
   </div>
   <div class="d-flex flex-wrap gap-2">
-    <a class="btn btn-outline-secondary" href="?dia={{ anterior|date:'Y-m-d' }}">Día anterior</a>
-    {% if dia != hoy %}<a class="btn btn-outline-secondary" href="?">Hoy</a>{% endif %}
-    <a class="btn btn-outline-secondary" href="?dia={{ siguiente|date:'Y-m-d' }}">Día siguiente</a>
-    {% if gestion %}<a class="btn btn-primary" href="{% url 'cita_create' %}">Agendar cita</a>{% endif %}
+    <div class="btn-group">
+      <a class="btn btn-outline-secondary" href="?dia={{ anterior|date:'Y-m-d' }}{% if gestion and lista %}&amp;vista=lista{% endif %}" aria-label="Día anterior">‹</a>
+      <a class="btn btn-outline-secondary" href="?{% if gestion and lista %}vista=lista{% endif %}"{% if dia == hoy %} aria-current="date"{% endif %}>Hoy</a>
+      <a class="btn btn-outline-secondary" href="?dia={{ siguiente|date:'Y-m-d' }}{% if gestion and lista %}&amp;vista=lista{% endif %}" aria-label="Día siguiente">›</a>
+    </div>
+    {% if gestion %}
+    <div class="btn-group d-none d-md-inline-flex">
+      <a class="btn btn-outline-secondary" href="?dia={{ dia|date:'Y-m-d' }}"{% if not lista %} aria-current="true"{% endif %}>Por box</a>
+      <a class="btn btn-outline-secondary" href="?dia={{ dia|date:'Y-m-d' }}&amp;vista=lista"{% if lista %} aria-current="true"{% endif %}>Lista</a>
+    </div>
+    <a class="btn btn-primary" href="{% url 'cita_create' %}">Agendar cita</a>
+    {% endif %}
   </div>
 </div>
-<div class="table-responsive">
+
+{% if gestion and dia == hoy %}{% include 'agenda/_espera.html' with volver='agenda' %}{% endif %}
+
+{% if gestion and not lista %}
+<div class="d-none d-md-block">
+  <p class="leyenda"><span class="muestra reservada"></span>Reservada <span class="muestra confirmada"></span>Confirmada <span class="muestra en_espera"></span>En espera <span class="muestra en_atencion"></span>En atención <span class="muestra atendida"></span>Atendida <span class="muestra no_asistio"></span>No asistió</p>
+  <div class="cuadro">
+    <div class="cuadro-horas" style="height:{{ cuadro.alto }}px">
+      {% for h in cuadro.horas %}<span style="top:{{ h.top }}px">{{ h.momento|date:"H:i" }}</span>{% endfor %}
+      {% if dia == hoy and cuadro.ahora %}<span class="hora-actual" style="top:{{ cuadro.ahora }}px">{{ ahora|date:"H:i" }}</span>{% endif %}
+    </div>
+    {% for col in cuadro.columnas %}
+    <section class="cuadro-col" aria-label="{{ col.zona }}">
+      <h2>{{ col.zona }}</h2>
+      <div class="cuadro-dia" style="height:{{ cuadro.alto }}px">
+        {% for h in cuadro.horas %}<i style="top:{{ h.top }}px"></i>{% endfor %}
+        {% for l in col.libres %}
+        <a class="libre" style="top:{{ l.top }}px;height:{{ l.alto }}px" href="{% url 'cita_create' %}?box={{ col.zona.pk }}&amp;inicio={{ l.inicio|date:'Y-m-d\TH:i' }}">Libre desde {{ l.inicio|date:"H:i" }}<span> · Agendar</span></a>
+        {% endfor %}
+        {% for b in col.citas %}{% with c=b.cita %}
+        <div class="dropdown bloque-lugar" style="top:{{ b.top }}px;height:{{ b.alto }}px">
+          <button class="bloque {{ c.estado|lower }}" type="button" data-bs-toggle="dropdown" data-bs-popper-config='{"strategy":"fixed"}' aria-expanded="false">
+            <strong>{{ c.inicio|date:"H:i" }} {{ c.paciente }}</strong>
+            <span>{{ c.profesional.name }}</span>
+            <span>{{ c.get_estado_display }}{% if c.esperando is not None %}, {{ c.esperando }} min{% endif %}</span>
+          </button>
+          <div class="dropdown-menu">
+            {% if c.acciones %}<form method="post" action="{% url 'cita_estado' c.pk %}">{% csrf_token %}{% include 'agenda/_botones.html' with principal='dropdown-item fw-bold' otra='dropdown-item' %}</form>
+            <hr class="dropdown-divider">{% endif %}
+            <a class="dropdown-item" href="{% url 'cita_detail' c.pk %}">Ver cita</a>
+          </div>
+        </div>
+        {% endwith %}{% endfor %}
+        {% if dia == hoy and cuadro.ahora %}<b class="ahora" style="top:{{ cuadro.ahora }}px"></b>{% endif %}
+      </div>
+    </section>
+    {% empty %}<p class="apoyo">Ninguna sala atiende pacientes. Marca los boxes en Configurar, Salas.</p>{% endfor %}
+  </div>
+</div>
+{% endif %}
+
+<div class="table-responsive{% if not lista %} d-md-none{% endif %}">
 <table class="table align-middle apilada">
   <thead><tr><th>Hora</th><th>Paciente</th>{% if gestion %}<th>Profesional</th>{% endif %}<th>Box</th><th>Estado</th><th></th></tr></thead>
   <tbody>
@@ -26,9 +75,7 @@
       <td class="text-nowrap"><span class="cita {{ c.estado|lower }}">{{ c.get_estado_display }}</span>{% if c.esperando is not None %} <span class="apoyo">hace {{ c.esperando }} min</span>{% endif %}</td>
       <td class="text-end">
         {% if c.acciones %}
-        <form method="post" action="{% url 'cita_estado' c.pk %}" class="acciones">{% csrf_token %}
-          {% for valor, texto in c.acciones %}<button class="btn btn-sm btn-outline-secondary" name="estado" value="{{ valor }}"{% if valor == 'CANCELADA' or valor == 'NO_ASISTIO' %} data-confirmar="{{ c.paciente }}, {{ c.inicio|date:'H:i' }}: ¿{{ texto|lower }}? No se puede deshacer."{% endif %}>{{ texto }}</button>{% endfor %}
-        </form>
+        <form method="post" action="{% url 'cita_estado' c.pk %}" class="acciones">{% csrf_token %}{% if lista and gestion %}<input type="hidden" name="volver" value="lista">{% endif %}{% include 'agenda/_botones.html' with principal='btn btn-sm btn-primary' otra='btn btn-sm btn-outline-secondary' %}</form>
         {% endif %}
       </td>
     </tr>

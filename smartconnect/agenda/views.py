@@ -5,7 +5,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
-from django.utils.dateparse import parse_date
+from django.utils.dateparse import parse_date, parse_datetime
 from django.views import View
 from django.views.generic import CreateView, DetailView, ListView, TemplateView, UpdateView
 
@@ -13,26 +13,13 @@ from accesos.analisis import inicio_dia
 from accesos.views import GESTION
 from accounts.mixins import RolRequeridoMixin
 
+from . import dia as agenda_dia
 from . import indicadores, servicios
 from .forms import CitaForm, PacienteForm
 from .models import Cita, Paciente
 
 Estado = Cita.Estado
-ACCIONES = {
-    Estado.CONFIRMADA: 'Confirmar', Estado.EN_ESPERA: 'Marcar llegada', Estado.EN_ATENCION: 'Iniciar atención',
-    Estado.ATENDIDA: 'Terminar atención', Estado.NO_ASISTIO: 'Marcar que no asistió', Estado.CANCELADA: 'Cancelar',
-}
-
-
-def acciones(cita, usuario, ahora):
-    """Botones que tienen sentido ahora. El servicio vuelve a comprobar todo al recibir el cambio."""
-    pasos = Cita.PASOS.get(cita.estado, ())
-    if not servicios.es_gestion(usuario):
-        propias = (Estado.EN_ATENCION, Estado.ATENDIDA) if cita.profesional_id == usuario.pk else ()
-        pasos = [p for p in pasos if p in propias]
-    es_hoy = timezone.localdate(cita.inicio) == timezone.localdate(ahora)
-    return [(p.value, ACCIONES[p]) for p in pasos
-            if not (p == Estado.EN_ESPERA and not es_hoy) and not (p == Estado.NO_ASISTIO and ahora < cita.inicio)]
+DURACION_HABITUAL = timedelta(minutes=45)
 
 
 class AgendaView(RolRequeridoMixin, TemplateView):
@@ -43,20 +30,20 @@ class AgendaView(RolRequeridoMixin, TemplateView):
         try:
             dia = parse_date(self.request.GET.get('dia', '')) or timezone.localdate()
             anterior, siguiente = dia - timedelta(days=1), dia + timedelta(days=1)
-            desde, hasta = inicio_dia(dia), inicio_dia(siguiente)
+            inicio_dia(dia), inicio_dia(siguiente)
         except (ValueError, OverflowError):
             return self._con_fecha_invalida(**kwargs)
         gestion, ahora = servicios.es_gestion(self.request.user), timezone.now()
-        citas = Cita.objects.filter(inicio__gte=desde, inicio__lt=hasta).select_related('paciente', 'profesional', 'box')
+        citas = agenda_dia.citas_de(dia)
         if not gestion:
-            citas = citas.filter(profesional=self.request.user)
-        citas = list(citas)
+            citas = [c for c in citas if c.profesional_id == self.request.user.pk]
+        espera = agenda_dia.en_espera(citas, ahora)
         for c in citas:
-            c.acciones = acciones(c, self.request.user, ahora)
-            c.esperando = int((ahora - c.llego_en).total_seconds() // 60) if c.estado == Estado.EN_ESPERA else None
+            c.acciones = servicios.acciones(c, self.request.user, ahora)
         return super().get_context_data(
-            citas=citas, dia=dia, hoy=timezone.localdate(), anterior=anterior, siguiente=siguiente, gestion=gestion,
-            en_espera=sum(c.estado == Estado.EN_ESPERA for c in citas),
+            citas=citas, dia=dia, hoy=timezone.localdate(), ahora=ahora, anterior=anterior, siguiente=siguiente, gestion=gestion,
+            cuadro=agenda_dia.cuadro(dia, citas, ahora) if gestion else None, espera=espera,
+            lista=not gestion or self.request.GET.get('vista') == 'lista',
             en_atencion=sum(c.estado == Estado.EN_ATENCION for c in citas), **kwargs)
 
     def _con_fecha_invalida(self, **kwargs):
@@ -73,7 +60,10 @@ class CitaEstadoView(RolRequeridoMixin, View):
             messages.success(request, f'{cita.paciente}: {cita.get_estado_display().lower()}.')
         except ValidationError as e:
             messages.error(request, ' '.join(e.messages))
-        return redirect(f"{reverse('agenda')}?dia={timezone.localdate(cita.inicio)}")
+        if request.POST.get('volver') == 'inicio':
+            return redirect('home')
+        vista = '&vista=lista' if request.POST.get('volver') == 'lista' else ''
+        return redirect(f"{reverse('agenda')}?dia={timezone.localdate(cita.inicio)}{vista}")
 
 
 class CitaDetailView(RolRequeridoMixin, DetailView):
@@ -99,7 +89,15 @@ class CitaCreateView(_FormularioMixin, CreateView):
     model, form_class, titulo = Cita, CitaForm, 'Agendar cita'
 
     def get_initial(self):
-        return {'paciente': self.request.GET.get('paciente')}
+        # Una hora libre de la agenda llega con el box y el horario ya elegidos.
+        datos = {c: self.request.GET.get(c) for c in ('paciente', 'box')}
+        try:
+            inicio = parse_datetime(self.request.GET.get('inicio', ''))
+            if inicio:
+                datos.update(inicio=inicio, fin=inicio + DURACION_HABITUAL)
+        except (ValueError, OverflowError):
+            pass
+        return datos
 
     def get_cancel_url(self):
         return reverse('agenda')

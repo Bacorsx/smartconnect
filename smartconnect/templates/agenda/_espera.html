@@ -1,0 +1,11 @@
+<section class="espera" aria-labelledby="t-espera">
+  <h2 id="t-espera">Sala de espera</h2>
+  {% for c in espera %}
+  <div class="espera-fila">
+    <div><strong>{{ c.paciente }}</strong><br><span class="apoyo">{{ c.box }}, {{ c.profesional.name }}. Cita de las {{ c.inicio|date:"H:i" }}</span></div>
+    <span class="espera-min">{{ c.esperando }} min</span>
+    <form method="post" action="{% url 'cita_estado' c.pk %}">{% csrf_token %}<input type="hidden" name="volver" value="{{ volver }}">
+      <button class="btn btn-sm btn-primary" name="estado" value="EN_ATENCION">Iniciar atención</button></form>
+  </div>
+  {% empty %}<p class="apoyo mb-0">Nadie está esperando.</p>{% endfor %}
+</section>

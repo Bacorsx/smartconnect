@@ -2,7 +2,7 @@
 
 Gestión y control de acceso para una clínica dental **ficticia**: puertas con tarjeta RFID, turnos, pacientes, citas y estacionamiento. Cada lector consulta una API que decide si la persona puede entrar, según la sala, su permiso y su turno. Todo intento queda registrado con su motivo.
 
-Hecho con Django 5, Django REST Framework, JWT, MySQL (o SQLite para probar) y Bootstrap 5.
+Hecho con Django 5, Django REST Framework, JWT, MySQL (o SQLite para probar), Bootstrap 5 y una app web instalable en React.
 
 > Las personas, tarjetas y horarios incluidos son inventados. De los pacientes se guardan solo contacto y citas, nunca información clínica.
 
@@ -18,6 +18,7 @@ Hecho con Django 5, Django REST Framework, JWT, MySQL (o SQLite para probar) y B
 - Si olvida marcar, la entrada se cierra al terminar su turno y el panel muestra una alerta.
 - El aseo entra a los boxes solo cuando no hay encargado.
 - Una visita técnica puede recibir un permiso temporal con fecha de término.
+- La app y la tarjeta usan las mismas reglas: solo cambia cómo se identifica la persona.
 - El control es solo para entrar. En una instalación real, la salida nunca debe depender del sistema.
 
 Las reglas están en un solo lugar: [`accesos/servicios.py`](smartconnect/accesos/servicios.py), función `decidir`.
@@ -28,6 +29,8 @@ Las reglas están en un solo lugar: [`accesos/servicios.py`](smartconnect/acceso
 2. La cita genera un código que abre el estacionamiento de clientes y la recepción, desde 45 minutos antes. En recepción también marca la llegada.
 3. El código **nunca** abre boxes, rayos X ni salas del personal: el paciente entra acompañado.
 4. La atención comienza solo si el box tiene encargado, y nadie puede marcar vacío un box con un paciente en atención.
+
+La agenda del día se muestra por box, con la hora actual, la sala de espera y las **horas libres**. Una hora aparece libre solo si el box está desocupado y algún profesional que puede usarlo tiene turno y no atiende en otro lugar. Al elegirla, el formulario se abre con el box y el horario listos. Un box es una sala marcada como "atiende pacientes".
 
 El estacionamiento cuenta sus cupos con un lector de entrada y otro de salida. Salir siempre se permite; si no se sabe quién sale, se libera el cupo más antiguo y se marca como estimado. Recepción puede corregirlo en el menú **Estacionamiento**.
 
@@ -91,7 +94,64 @@ El menú **Análisis** muestra:
 
 El simulador siembra situaciones conocidas y luego informa cuántas se detectan. También aparecen algunas alertas no sembradas, por variación normal. Eso comprueba que las reglas funcionan, **no** que los umbrales sirvan en una clínica real: habría que ajustarlos con datos reales. Del mismo modo, la inasistencia y las esperas son supuestos escritos en el simulador, no hallazgos. Los umbrales están al comienzo de [`accesos/analisis.py`](smartconnect/accesos/analisis.py).
 
-## Simular un lector
+## App web instalable
+
+Está en `/app/` y usa la misma API. Se abre en el navegador y se puede instalar en el teléfono.
+
+| Quién | Cómo entra | Qué puede hacer |
+|---|---|---|
+| Paciente | Con el código de su cita, sin cuenta | Ver, confirmar o cancelar su cita, ver cupos y abrir estacionamiento y recepción |
+| Personal | Correo y clave | Ver su turno y sus citas, tomar o traspasar salas y abrir sus puertas |
+| Recepción y administración | Correo y clave | Además, ver todas las citas del día, el estado de las salas y las alertas |
+
+- **No abre a distancia por error.** Para abrir, alguien debe presionar el botón de la puerta hasta 30 segundos antes. Eso prueba que hay alguien en la puerta, no quién es.
+- **La sesión está protegida.** El token de renovación va en una cookie que JavaScript no puede leer; el de acceso queda solo en memoria.
+- **Los códigos no se pueden adivinar probando.** Tras 10 errores desde una misma dirección, se bloquean 15 minutos.
+- **Sin conexión** muestra la última cita guardada y su código, pero no abre puertas ni guarda datos del personal.
+
+La versión compilada está incluida en `smartconnect/static/app`, así que no necesitas Node para usarla. Para modificarla:
+
+```powershell
+cd appweb
+npm install
+npm run dev      # desarrollo en http://localhost:5173/app/, con Django en el puerto 8000
+npm run build    # actualiza la versión que sirve Django
+```
+
+Instalarla en un teléfono exige publicar el sitio con HTTPS; en el mismo computador basta `127.0.0.1`. Detrás de un proxy, define `NUM_PROXIES` con la cantidad de proxies de confianza para que el bloqueo de códigos reconozca a cada visitante.
+
+## Equipos de las puertas
+
+La API decide y ordena; el equipo ejecuta y confirma.
+
+1. La persona acerca su tarjeta o pide abrir desde la app con su sesión.
+2. La API aplica las reglas y crea una orden **para esa puerta**.
+3. El equipo pregunta cada segundo si tiene órdenes. Con tarjeta, la orden llega en la misma respuesta.
+4. Abre y confirma si funcionó. El sensor informa además si la puerta está abierta o cerrada.
+
+| Problema | Qué hace el sistema |
+|---|---|
+| El equipo se reinicia o vuelve la red | La orden se entrega una sola vez y vence en 10 segundos: no abre por un permiso antiguo |
+| El motor falla o la orden vence | El cupo de estacionamiento vuelve a como estaba |
+| El equipo no confirma | Queda como "no confirmó" y se avisa; no se supone que abrió |
+| La puerta se abre sin orden ni botón de salida | Alerta de puerta forzada |
+| Queda abierta más de 60 segundos, o el equipo se desconecta más de 30 | Alerta |
+| No hay conexión | No se abre desde afuera; el botón interior sigue funcionando |
+
+El menú **Configurar, Equipos** muestra el estado de cada puerta y las alertas por revisar. Un administrador puede abrir desde ahí y queda registrado. El código está en [`accesos/equipos.py`](smartconnect/accesos/equipos.py).
+
+### Probar sin una placa
+
+La placa simulada usa la API igual que lo haría una real, sin acceso a la base. Con el servidor funcionando, abre otra consola:
+
+```powershell
+python manage.py crear_lector "Puerta box 1" "Box 1" --con-cierre
+python simulador/placa.py
+```
+
+Pega la credencial y escribe, por ejemplo, `tarjeta DE0003C3`, `timbre` (para abrir con la app), `boton`, `forzar`, `trabar` o `red`. El resultado aparece en la pantalla **Equipos**.
+
+## Simular solo un lector
 
 Cada lector tiene su propia clave y pertenece a una sala. La base guarda solo su hash.
 
@@ -139,7 +199,14 @@ Ingreso: `POST /api/auth/login/` con `email` y `password`. Luego, cabecera `Auth
 | `/api/citas/` | GET, POST, PUT, PATCH | Citas; filtro `dia` |
 | `/api/citas/{id}/estado/` | POST | Confirmar, marcar llegada, atender, cancelar |
 | `/api/estacionamiento/` | GET | Cupos ocupados y libres |
-| `/api/barreras/{id}/abrir/` y `/cerrar/` | POST | Barrera manual |
+| `/api/equipos/` | GET | Conexión y puerta de cada equipo |
+| `/api/equipos/{id}/abrir/` | POST | Pedir abrir una puerta; `manual` solo para ADMIN |
+| `/api/ordenes/{id}/` | GET | Resultado de una apertura |
+| `/api/app/inicio/`, `/api/app/puertas/` | GET | Pantallas del personal en la app |
+| `/api/mi-cita/`, `/abrir/`, `/orden/` | POST | Paciente, con el código de su cita |
+| `/api/auth/app/login/`, `/refresh/`, `/logout/` | POST | Sesión de la app |
+| `/api/equipo/latido/` | POST | Aviso periódico del equipo, con clave de lector |
+| `/api/equipo/ordenes/{id}/` | POST | Confirmación del equipo: `abrio` |
 
 ## Pruebas
 
@@ -147,22 +214,25 @@ Ingreso: `POST /api/auth/login/` con `email` y `password`. Luego, cabecera `Auth
 python manage.py test
 ```
 
-Cubren las reglas de acceso, el traspaso, la clave del lector, los permisos por perfil, el bloqueo de cuentas, las alertas, la agenda, el estacionamiento, la simulación y las pantallas.
+Cubren las reglas de acceso, el traspaso, la clave del lector, las órdenes a los equipos, la app, los permisos por perfil, el bloqueo de cuentas, las alertas, la agenda, el estacionamiento, la simulación y las pantallas.
 
 ## Estructura
 
 ```
+appweb/         código de la app en React
 smartconnect/
-├── accesos/    reglas, permisos, turnos, encargados, lectores, simulación y análisis
+├── accesos/    reglas, permisos, turnos, encargados, equipos, simulación y análisis
 ├── agenda/     pacientes, citas e indicadores de atención
 ├── accounts/   personas, perfiles e ingreso
 ├── zonas/      salas
-├── sensores/   tarjetas, barrera e historial
+├── sensores/   tarjetas e historial
+├── simulador/  placa simulada, sin acceso a la base
 ├── api/        API REST
 └── templates/  pantallas web
 ```
 
 ## Pendiente
 
-- Conectar la placa ESP8266 a esta API (hoy usa un servicio PHP aparte).
-- Aplicación web instalable para pacientes, profesionales y trabajadores.
+- Conectar la placa ESP8266 real a esta API (hoy usa un servicio PHP aparte).
+- Publicar con HTTPS para instalar la app en teléfonos.
+- Sensores de uso de las salas, para comparar el uso real con la agenda.

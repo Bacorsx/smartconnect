@@ -1,0 +1,2 @@
+{% if s.puede_tomar %}<form method="post" action="{% url 'encargo_tomar' s.zona.pk %}">{% csrf_token %}<button class="btn btn-sm btn-primary">Quedar a cargo</button></form>
+{% elif s.puede_retirar %}<a class="btn btn-sm btn-outline-secondary" href="{% url 'encargo_retirar' s.zona.pk %}">Marcar retiro</a>{% endif %}

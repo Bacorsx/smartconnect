@@ -12,7 +12,7 @@ from rest_framework.test import APIClient
 
 from accounts.models import UserPerfil, UserPerfilAsignacion, UsuarioApp
 from agenda.models import Cita
-from sensores.models import Barrera, EventoAcceso, Sensor
+from sensores.models import EventoAcceso, Sensor
 from zonas.models import Departamento
 
 from . import analisis, servicios
@@ -33,7 +33,7 @@ clave_rapida = override_settings(PASSWORD_HASHERS=['django.contrib.auth.hashers.
 @clave_rapida
 class Base(TestCase):
     def setUp(self):
-        self.box = Departamento.objects.create(nombre='Box 1', modo=Modo.ENCARGADO)
+        self.box = Departamento.objects.create(nombre='Box 1', modo=Modo.ENCARGADO, atiende_pacientes=True)
         self.bodega = Departamento.objects.create(nombre='Bodega', modo=Modo.AUTORIZADOS)
         self.odonto = self.persona('odonto', 'AA01', 9, 14)
         self.relevo = self.persona('relevo', 'AA02', 13, 19)
@@ -276,12 +276,6 @@ class ApiGestion(Base):
         c = APIClient()
         c.force_authenticate(usuario)
         return c
-
-    def test_barrera_guarda_estado_y_evento(self):
-        b = Barrera.objects.create()
-        r = self.api(self.admin).post(f'/api/barreras/{b.pk}/abrir/')
-        self.assertEqual((r.status_code, r.json()['estado']), (200, 'ABIERTA'))
-        self.assertEqual(EventoAcceso.objects.get().motivo, 'MANUAL')
 
     def test_eventos_filtran_y_paginan(self):
         self.leer('FFFF', self.box, 10)

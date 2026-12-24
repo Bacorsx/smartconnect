@@ -1,8 +1,10 @@
 """Pruebas de pacientes, citas y estacionamiento. Todos los datos son ficticios."""
-from datetime import time, timedelta
+import re
+from datetime import date, time, timedelta
 
 from django.core.exceptions import ValidationError
 from django.urls import reverse
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from accesos import servicios as acceso
@@ -12,7 +14,8 @@ from accesos.tests import hora
 from sensores.models import EventoAcceso
 from zonas.models import Departamento
 
-from . import indicadores
+from . import dia, indicadores
+from .forms import CitaForm
 from .models import Cita, Paciente
 from .servicios import cambiar_estado, eliminar_paciente, guardar_cita
 
@@ -59,10 +62,11 @@ class Base(BaseAcceso):
 class Reservas(Base):
     def test_no_se_cruzan_profesional_box_ni_paciente(self):
         self.cita(10)
-        self.permitir(self.asistente, self.bodega, puede_encargar=True)
+        box2 = Departamento.objects.create(nombre='Box 2', modo=Modo.ENCARGADO, atiende_pacientes=True)
+        self.permitir(self.asistente, box2, puede_encargar=True)
         for campo, cambios in (
             ('profesional', {'paciente': self.otro(1)}),
-            ('paciente', {'profesional': self.asistente, 'box': self.bodega}),
+            ('paciente', {'profesional': self.asistente, 'box': box2}),
         ):
             with self.subTest(campo), self.assertRaises(ValidationError) as e:
                 self.cita(10, 30, **cambios)
@@ -86,6 +90,14 @@ class Reservas(Base):
             self.cita(10, box=self.bodega)
         with self.assertRaises(ValidationError):
             self.cita(10, minutos=-5)
+
+    def test_no_se_agenda_en_una_sala_que_no_atiende(self):
+        oficina = Departamento.objects.create(nombre='Oficina', modo=Modo.ENCARGADO)
+        self.permitir(self.odonto, oficina, puede_encargar=True)
+        with self.assertRaises(ValidationError) as e:
+            self.cita(10, box=oficina)
+        self.assertIn('box', e.exception.message_dict)
+        self.assertNotIn(oficina, CitaForm().fields['box'].queryset)
 
     def test_no_se_modifica_una_cita_en_curso(self):
         c = self.cita(10)
@@ -308,6 +320,79 @@ class Pantallas(Base):
             self.entrar(self.recepcionista)
             self.client.post(reverse('cupo_liberar', args=[Estadia.objects.get().pk]))
         self.assertEqual(self.libres(10, 1), 2)
+
+
+class HorasLibres(Base):
+    def libres(self, *cuando):
+        with self.a_las(*cuando):
+            citas = dia.citas_de(hora(9).date())
+            c = dia.cuadro(hora(9).date(), citas, hora(*cuando))
+        col = next(c for c in c['columnas'] if c['zona'] == self.box)
+        return [(timezone.localtime(t['inicio']).strftime('%H:%M'), timezone.localtime(t['fin']).strftime('%H:%M')) for t in col['libres']]
+
+    def test_descuenta_citas_y_une_turnos(self):
+        # Odonto 9 a 14 y relevo 13 a 19 comparten el box.
+        self.assertEqual(self.libres(8), [('09:00', '19:00')])
+        self.cita(10)
+        self.assertEqual(self.libres(8), [('09:00', '10:00'), ('10:45', '19:00')])
+
+    def test_no_ofrece_horas_pasadas_ni_muy_cortas(self):
+        self.cita(10)
+        self.assertEqual(self.libres(9, 41), [('10:45', '19:00')])
+        self.assertEqual(self.libres(11, 1), [('11:05', '19:00')])
+        self.assertEqual(self.libres(18, 40), [])
+
+    def test_no_ofrece_a_un_profesional_ocupado_en_otro_box(self):
+        box2 = Departamento.objects.create(nombre='Box 2', modo=Modo.ENCARGADO, atiende_pacientes=True)
+        self.permitir(self.odonto, box2, puede_encargar=True)
+        self.cita(10, box=box2)
+        self.assertEqual(self.libres(8), [('09:00', '10:00'), ('10:45', '19:00')])
+
+    def test_cancelar_vuelve_a_ofrecer_la_hora(self):
+        cambiar_estado(self.cita(10), Estado.CANCELADA, self.recepcionista, hora(9))
+        self.assertEqual(self.libres(8), [('09:00', '19:00')])
+
+    def test_toda_hora_ofrecida_se_puede_agendar(self):
+        self.cita(10)
+        with self.a_las(8):
+            self.client.force_login(self.recepcionista)
+            html = self.client.get(reverse('agenda')).content.decode()
+            enlace = re.search(r'href="([^"]*inicio=2027-01-11T10:45)"', html)[1].replace('&amp;', '&')
+            form = self.client.get(enlace).context['form']
+        self.assertEqual((str(form['box'].value()), form['fin'].value()[-5:] if isinstance(form['fin'].value(), str)
+                          else form['fin'].value().strftime('%H:%M')), (str(self.box.pk), '11:30'))
+        self.cita(10, 45, paciente=self.otro(1))
+
+    def test_dia_sin_turnos(self):
+        c = dia.cuadro(date(2027, 3, 1), [], hora(9))
+        self.assertEqual((len(c['horas']), c['ahora'], c['columnas'][0]['libres']), (10, None, []))
+
+
+class Inicio(Base):
+    def test_muestra_atencion_y_espera(self):
+        self.leer('AA01', self.box, 9, 5)
+        a = cambiar_estado(self.cita(10), Estado.EN_ESPERA, None, hora(9, 50))
+        cambiar_estado(a, Estado.EN_ATENCION, self.odonto, hora(10))
+        b = cambiar_estado(self.cita(11, paciente=self.otro(7)), Estado.EN_ESPERA, None, hora(10, 5))
+        with self.a_las(10, 17):
+            self.client.force_login(self.recepcionista)
+            r = self.client.get(reverse('home'))
+            self.assertContains(r, 'Atendiendo a Ana Lagos Toro desde las 10:00')
+            self.assertContains(r, '12 min')
+            # Un trabajador no ve pacientes ajenos, aunque pueda usar el mismo box.
+            self.client.force_login(self.relevo)
+            self.assertNotContains(self.client.get(reverse('home')), 'Ana Lagos')
+            self.client.force_login(self.recepcionista)
+            r = self.client.post(reverse('cita_estado', args=[b.pk]), {'estado': 'CANCELADA', 'volver': 'inicio'})
+            self.assertRedirects(r, reverse('home'))
+
+    def test_vista_lista_e_inicio_invalido(self):
+        self.cita(10)
+        with self.a_las(9):
+            self.client.force_login(self.recepcionista)
+            self.assertNotContains(self.client.get(reverse('agenda'), {'vista': 'lista'}), 'class="cuadro"')
+            for malo in ('x', '2027-02-30T10:00', '9999-12-31T23:59', '2027-01-11T10:00+99:00'):
+                self.assertEqual(self.client.get(reverse('cita_create'), {'inicio': malo, 'box': 'x'}).status_code, 200, malo)
 
 
 class Indicadores(Base):

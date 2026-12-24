@@ -19,11 +19,16 @@ from django.urls import path, include
 from django.conf import settings
 from django.conf.urls.static import static
 from accesos.views import PanelView
+from .views import app_web, trabajador_app
 
 urlpatterns = [
     path('admin/', admin.site.urls),
 
     path('', PanelView.as_view(), name='home'),
+
+    # App web instalable. El archivo sw.js debe servirse desde /app/ para poder controlarla.
+    path('app/', app_web, name='app_web'),
+    path('app/sw.js', trabajador_app, name='app_sw'),
 
     path('accounts/', include('accounts.urls')),
     path('zonas/', include('zonas.urls')),

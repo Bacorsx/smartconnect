@@ -22,6 +22,9 @@ class Departamento(models.Model):
         'entra cualquiera mientras haya encargado', default=False,
         help_text='Por ejemplo, recepción. En un box debe quedar sin marcar.',
     )
+    atiende_pacientes = models.BooleanField(
+        'atiende pacientes', default=False, help_text='Márcalo en los boxes: aparecerán en la agenda.',
+    )
     minutos_anticipo = models.PositiveSmallIntegerField(
         'minutos de anticipo', default=0, help_text='Cuánto antes del turno puede entrar el personal.',
     )
@@ -40,6 +43,9 @@ class Departamento(models.Model):
                 raise ValidationError('Una sala pública necesita hora de apertura y de cierre.')
             if self.hora_cierre <= self.hora_apertura:
                 raise ValidationError({'hora_cierre': 'Debe ser posterior a la apertura.'})
+
+        if self.atiende_pacientes and self.modo != self.Modo.ENCARGADO:
+            raise ValidationError({'atiende_pacientes': 'Una sala que atiende pacientes debe abrirse con encargado.'})
 
     def en_horario_publico(self, ahora):
         if self.modo != self.Modo.PUBLICO or not (self.hora_apertura and self.hora_cierre):

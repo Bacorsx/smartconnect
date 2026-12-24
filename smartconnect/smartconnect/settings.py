@@ -110,6 +110,8 @@ if os.getenv("DB_ENGINE") == "sqlite":
         'default': {
             'ENGINE': 'django.db.backends.sqlite3',
             'NAME': os.getenv("DB_NAME") or BASE_DIR / 'db.sqlite3',
+            # Varias puertas escriben a la vez: así esperan su turno en vez de fallar.
+            'OPTIONS': {'transaction_mode': 'IMMEDIATE', 'timeout': 10},
         }
     }
 
@@ -179,6 +181,8 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
     ],
+    # Cuántos servidores intermedios de confianza hay. Con 0 se usa la dirección directa, que no se puede falsear.
+    'NUM_PROXIES': int(os.getenv("NUM_PROXIES", "0")),
     "EXCEPTION_HANDLER": "api.exceptions.custom_exception_handler",
 }
 

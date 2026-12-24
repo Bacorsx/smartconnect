@@ -1,8 +1,8 @@
-from django.utils import timezone
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import BasePermission
 
+from .equipos import registrar_contacto
 from .models import Lector
 
 
@@ -19,7 +19,7 @@ class LectorAuthentication(BaseAuthentication):
             lector = Lector.objects.select_related('zona').filter(pk=lector_id, activo=True).first()
         if lector is None or not lector.clave_valida(clave):
             raise AuthenticationFailed('Lector no autorizado.')
-        Lector.objects.filter(pk=lector.pk).update(ultimo_contacto=timezone.now())
+        registrar_contacto(lector)
         return (None, lector)
 
     def authenticate_header(self, request):

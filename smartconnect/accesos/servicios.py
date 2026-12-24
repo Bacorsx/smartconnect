@@ -60,9 +60,18 @@ def decidir(tarjeta, zona, ahora):
         return no(Motivo.TARJETA_DESCONOCIDA)
     if tarjeta.estado != 'ACTIVO':
         return no(Motivo.TARJETA_NO_ACTIVA)
-    usuario = tarjeta.usuario
-    if usuario is None:
+    if tarjeta.usuario is None:
         return no(Motivo.TARJETA_SIN_PERSONA)
+    return decidir_persona(tarjeta.usuario, zona, ahora)
+
+
+def decidir_persona(usuario, zona, ahora):
+    """Las mismas reglas para la tarjeta y para la app: cambia cómo se identifica la persona, no qué puede abrir."""
+    def no(motivo):
+        return Decision(False, motivo)
+
+    if not zona.is_active:
+        return no(Motivo.ZONA_INACTIVA)
     if not usuario.is_active:
         return no(Motivo.PERSONA_INACTIVA)
 
@@ -111,12 +120,25 @@ def registrar_intento(uid, lector, ahora=None, simulado=False):
     uid = uid.strip().upper()
     tarjeta = Sensor.objects.select_related('usuario').filter(uid__iexact=uid).first()
     usuario = tarjeta.usuario if tarjeta else None
-    decision = decidir(tarjeta, zona, ahora)
+    decision = _aplicar(decidir(tarjeta, zona, ahora), zona, usuario, ahora, simulado)
+    return _registrar(decision, zona, lector, ahora, simulado, sensor=tarjeta, uid_leido=uid, usuario=usuario)
+
+
+@transaction.atomic
+def registrar_solicitud(usuario, lector, ahora):
+    """Igual que una lectura de tarjeta, pero la persona se identificó con su sesión en la app."""
+    zona = _bloquear(lector.zona)
+    decision = _aplicar(decidir_persona(usuario, zona, ahora), zona, usuario, ahora)
+    return _registrar(decision, zona, lector, ahora, False, usuario=usuario, detalle='Desde la app')
+
+
+def _aplicar(decision, zona, usuario, ahora, simulado=False):
+    """Consecuencias de permitir el paso: ocupa un cupo o deja a la persona a cargo."""
     if decision.permitido and not _ocupar_cupo(zona, ahora, simulado, usuario=usuario):
-        decision = Decision(False, Motivo.SIN_CUPO)
+        return Decision(False, Motivo.SIN_CUPO)
     if decision.tomar_encargo:
         _iniciar_encargo(zona, usuario, ahora, simulado)
-    return _registrar(decision, zona, lector, ahora, simulado, sensor=tarjeta, uid_leido=uid, usuario=usuario)
+    return decision
 
 
 def _registrar(decision, zona, lector, ahora, simulado, tipo='INTENTO', accion='ENTRAR', **quien):
@@ -155,7 +177,7 @@ def decidir_cita(cita, zona, ahora):
 
 
 @transaction.atomic
-def registrar_codigo(codigo, lector, ahora=None, simulado=False):
+def registrar_codigo(codigo, lector, ahora=None, simulado=False, detalle=''):
     """Lectura del código de una cita. En recepción, además, marca la llegada del paciente."""
     from agenda.models import Cita
     from agenda.servicios import cambiar_estado
@@ -170,7 +192,7 @@ def registrar_codigo(codigo, lector, ahora=None, simulado=False):
             and cita.estado in (Cita.Estado.RESERVADA, Cita.Estado.CONFIRMADA)):
         cambiar_estado(cita, Cita.Estado.EN_ESPERA, ahora=ahora)
     # El código no se guarda en el historial: basta con la cita.
-    return _registrar(decision, zona, lector, ahora, simulado, cita=cita)
+    return _registrar(decision, zona, lector, ahora, simulado, cita=cita, detalle=detalle)
 
 
 # ---------- Estacionamiento ----------
@@ -211,6 +233,16 @@ def registrar_salida(lector, uid='', codigo='', ahora=None, simulado=False):
         estadia.save(update_fields=['salida', 'salida_estimada'])
     return _registrar(Decision(True, Motivo.SALIDA), zona, lector, ahora, simulado, tipo='SALIDA', accion='SALIR',
                       sensor=tarjeta, uid_leido=uid, usuario=usuario, cita=cita)
+
+
+def deshacer_cupo(evento):
+    """La barrera no se movió: quien iba a entrar no entró, y quien iba a salir sigue adentro."""
+    if evento.tipo == 'SALIDA':
+        Estadia.objects.filter(zona=evento.zona, salida=evento.fecha_hora).update(salida=None, salida_estimada=False)
+    elif evento.usuario_id or evento.cita_id:
+        Estadia.objects.filter(
+            zona=evento.zona, entrada=evento.fecha_hora, usuario=evento.usuario, cita=evento.cita, salida=None,
+        ).update(salida=evento.fecha_hora, salida_estimada=True)
 
 
 @transaction.atomic
@@ -277,6 +309,24 @@ def retirar_encargo(zona, actor, traspasar_a=None, sala_vacia=False, ahora=None)
     return None
 
 
+def salas_con_acciones(usuario, ahora):
+    """Todas las salas, con lo que esta persona puede hacer en cada una. Lo usan el panel web y la app."""
+    salas = estado_salas(ahora)
+    for sala in salas:
+        zona, encargo = sala['zona'], sala['encargo']
+        sala['puede_retirar'] = bool(encargo) and (
+            encargo.usuario_id == usuario.pk or usuario.rol == usuario.ROL_ADMIN)
+        sala['puede_tomar'] = (
+            zona.modo == Departamento.Modo.ENCARGADO and zona.is_active and sala['clase'] in ('cerrada', 'alerta')
+            and puede_encargar(usuario, zona, ahora))
+    return salas
+
+
+def salas_a_cargo_de(usuario):
+    """Salas que la persona puede llegar a tener a cargo."""
+    return set(PermisoZona.objects.filter(usuario=usuario, puede_encargar=True).values_list('zona_id', flat=True))
+
+
 def estado_salas(ahora=None):
     """Resumen para el panel. `clase` indica el estado sin depender solo del color."""
     ahora = ahora or timezone.now()
@@ -297,5 +347,6 @@ def estado_salas(ahora=None):
         else:
             clase, texto = 'alerta', f'{encargo.usuario.name} terminó su turno sin marcar retiro'
         libres = None if zona.cupos is None else max(0, zona.cupos - _adentro(zona, ahora).count())
-        salas.append({'zona': zona, 'encargo': encargo, 'clase': clase, 'texto': texto, 'libres': libres})
+        salas.append({'zona': zona, 'encargo': encargo, 'clase': clase, 'texto': texto, 'libres': libres,
+                      'marcas': [n >= libres for n in range(zona.cupos)][::-1] if zona.cupos and zona.cupos <= 20 else []})
     return salas

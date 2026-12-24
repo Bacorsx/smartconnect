@@ -103,7 +103,15 @@ class Encargo(models.Model):
 
 
 class Lector(models.Model):
-    """Equipo instalado en una puerta. La base guarda solo el hash de su clave."""
+    """Equipo instalado en una puerta. La base guarda solo el hash de su clave.
+
+    Si controla el cierre, además recibe órdenes de apertura y avisa cada segundo
+    que sigue conectado y si la puerta está abierta.
+    """
+
+    class Puerta(models.TextChoices):
+        ABIERTA = 'ABIERTA', 'Abierta'
+        CERRADA = 'CERRADA', 'Cerrada'
 
     class Sentido(models.TextChoices):
         ENTRADA = 'ENTRADA', 'Entrada'
@@ -115,6 +123,12 @@ class Lector(models.Model):
     clave_hash = models.CharField(max_length=64, editable=False)
     activo = models.BooleanField(default=True)
     ultimo_contacto = models.DateTimeField(null=True, blank=True, editable=False)
+    controla_cierre = models.BooleanField('abre la puerta', default=False)
+    # Lo que informa el sensor de la puerta, no lo que se ordenó. Vacío: aún no informa.
+    puerta = models.CharField(max_length=7, choices=Puerta.choices, blank=True, editable=False)
+    puerta_desde = models.DateTimeField(null=True, blank=True, editable=False)
+    # Última vez que alguien presionó el botón exterior. Sin eso, la app no abre a distancia.
+    timbre = models.DateTimeField(null=True, blank=True, editable=False)
 
     class Meta:
         verbose_name_plural = 'lectores'
@@ -157,3 +171,56 @@ class Estadia(models.Model):
 
     def __str__(self):
         return f'{self.zona}, desde {timezone.localtime(self.entrada):%d-%m-%Y %H:%M}'
+
+
+class Orden(models.Model):
+    """Apertura dirigida a un solo equipo. Se entrega una vez y vence en segundos."""
+
+    class Estado(models.TextChoices):
+        PENDIENTE = 'PENDIENTE', 'Esperando al equipo'
+        ENTREGADA = 'ENTREGADA', 'Enviada al equipo'
+        EJECUTADA = 'EJECUTADA', 'Abrió la puerta'
+        FALLIDA = 'FALLIDA', 'El equipo no pudo abrir'
+        VENCIDA = 'VENCIDA', 'Venció sin entregarse'
+        SIN_RESPUESTA = 'SIN_RESPUESTA', 'El equipo no confirmó'
+
+    equipo = models.ForeignKey(Lector, on_delete=models.CASCADE, related_name='ordenes')
+    evento = models.OneToOneField('sensores.EventoAcceso', on_delete=models.CASCADE, related_name='orden')
+    estado = models.CharField(max_length=13, choices=Estado.choices, default=Estado.PENDIENTE)
+    creada = models.DateTimeField()
+    vence = models.DateTimeField()
+    entregada = models.DateTimeField(null=True, blank=True)
+    terminada = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        verbose_name_plural = 'órdenes'
+        ordering = ['-creada', '-id']
+        indexes = [models.Index(fields=['equipo', 'estado'])]
+
+    def __str__(self):
+        return f'{self.equipo}: {self.get_estado_display()}'
+
+
+class Alerta(models.Model):
+    """Algo que una persona debe revisar en un equipo."""
+
+    class Tipo(models.TextChoices):
+        FORZADA = 'FORZADA', 'La puerta se abrió sin autorización'
+        ABIERTA = 'ABIERTA', 'La puerta quedó abierta demasiado tiempo'
+        FALLA = 'FALLA', 'El equipo no pudo abrir la puerta'
+        SIN_RESPUESTA = 'SIN_RESPUESTA', 'El equipo no confirmó si abrió'
+        DESCONEXION = 'DESCONEXION', 'El equipo estuvo desconectado'
+
+    equipo = models.ForeignKey(Lector, on_delete=models.CASCADE, related_name='alertas')
+    tipo = models.CharField(max_length=13, choices=Tipo.choices)
+    inicio = models.DateTimeField()
+    fin = models.DateTimeField(null=True, blank=True)
+    revisada = models.DateTimeField(null=True, blank=True)
+    revisada_por = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True)
+
+    class Meta:
+        ordering = ['-inicio', '-id']
+        indexes = [models.Index(fields=['revisada', 'inicio'])]
+
+    def __str__(self):
+        return f'{self.equipo}: {self.get_tipo_display()}'

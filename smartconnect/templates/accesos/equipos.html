@@ -1,0 +1,48 @@
+{% extends 'base.html' %}
+{% block title %}Equipos - SmartConnect{% endblock %}
+{% block content %}
+<h1 class="mb-4">Equipos de las puertas</h1>
+<div id="equipos">
+{% if alertas %}
+<h2 class="mt-0">Por revisar ({{ total_alertas }})</h2>
+<ul class="alertas-equipos">
+  {% for a in alertas %}
+  <li>
+    <div><strong>{{ a.equipo }}:</strong> {{ a.get_tipo_display|lower }}<br>
+      <span class="apoyo">{{ a.inicio|date:"d-m-Y H:i:s" }}{% if a.fin %} a {{ a.fin|date:"H:i:s" }}{% elif a.tipo == 'ABIERTA' %}, sigue abierta{% endif %}</span></div>
+    <form method="post" action="{% url 'alerta_revisar' a.pk %}">{% csrf_token %}<button class="btn btn-sm btn-outline-secondary" aria-label="Marcar revisada la alerta de {{ a.equipo }}">Marcar revisada</button></form>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+<table class="table align-middle apilada">
+  <thead><tr><th>Equipo</th><th>Conexión</th><th>Puerta</th><th>Última orden</th><th></th></tr></thead>
+  <tbody>
+  {% for f in filas %}
+  <tr>
+    <td><strong>{{ f.equipo }}</strong><br><span class="apoyo">{{ f.equipo.zona }}, {{ f.equipo.get_sentido_display|lower }}</span></td>
+    <td><span class="{% if f.clase == 'alerta' %}marca no{% elif f.clase == 'conectado' %}marca si{% endif %}">{{ f.texto }}</span>{% if not f.conectado and f.equipo.ultimo_contacto %}<br><span class="apoyo">Último aviso: {{ f.equipo.ultimo_contacto|date:"d-m-Y H:i:s" }}</span>{% endif %}</td>
+    <td>{% if f.puerta %}{{ f.puerta }} desde las {{ f.equipo.puerta_desde|date:"H:i:s" }}{% elif f.equipo.controla_cierre %}<span class="apoyo">Sin información</span>{% endif %}</td>
+    <td>{% if f.orden %}<span class="{% if f.orden.estado == 'EJECUTADA' %}marca si{% elif f.orden.estado == 'FALLIDA' or f.orden.estado == 'SIN_RESPUESTA' %}marca no{% endif %}">{{ f.orden.get_estado_display }}</span><br><span class="apoyo">{{ f.orden.creada|date:"H:i:s" }}, {% if f.orden.evento.usuario %}{{ f.orden.evento.usuario.name }}{% elif f.orden.evento.cita_id %}paciente con cita{% else %}sin identificar{% endif %}</span>{% elif f.equipo.controla_cierre %}<span class="apoyo">Sin órdenes</span>{% endif %}</td>
+    <td class="text-end">{% if user.rol == 'ADMIN' and f.equipo.controla_cierre and f.conectado %}<form method="post" action="{% url 'equipo_abrir' f.equipo.pk %}">{% csrf_token %}<button class="btn btn-sm btn-outline-secondary" aria-label="Abrir {{ f.equipo }}">Abrir</button></form>{% endif %}</td>
+  </tr>
+  {% empty %}<tr><td colspan="5">Aún no hay equipos. Un administrador los crea con el comando <code>crear_lector</code>.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if user.rol == 'ADMIN' %}<p class="apoyo">"Abrir" no pasa por las reglas de acceso. Queda registrado con tu nombre.</p>{% endif %}
+<script>
+  // Actualiza solo la tabla cada 2 segundos. Espera si alguien está usando un botón o la pestaña no se ve.
+  setInterval(async () => {
+    const actual = document.getElementById('equipos');
+    if (document.hidden || actual.contains(document.activeElement)) return;
+    try {
+      const respuesta = await fetch(location.href);
+      const pagina = new DOMParser().parseFromString(await respuesta.text(), 'text/html');
+      const nuevo = pagina.getElementById('equipos');
+      if (nuevo && !actual.contains(document.activeElement)) actual.replaceWith(nuevo);
+    } catch { /* sin red: se intenta de nuevo en 2 segundos */ }
+  }, 2000);
+</script>
+{% endblock %}

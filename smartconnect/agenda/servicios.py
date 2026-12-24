@@ -16,6 +16,15 @@ MARCAS = {
 }
 
 
+ACCIONES = {
+    Estado.CONFIRMADA: 'Confirmar', Estado.EN_ESPERA: 'Marcar llegada', Estado.EN_ATENCION: 'Iniciar atención',
+    Estado.ATENDIDA: 'Terminar atención', Estado.NO_ASISTIO: 'Marcar que no asistió', Estado.CANCELADA: 'Cancelar',
+}
+
+# El código de una cita sirve en la app hasta el día siguiente.
+CODIGO_SIRVE = timezone.timedelta(days=1)
+
+
 @transaction.atomic
 def guardar_cita(cita):
     """Valida y guarda sin que otra reserva simultánea tome la misma hora."""
@@ -31,6 +40,37 @@ def guardar_cita(cita):
 
 def es_gestion(usuario):
     return usuario.rol in (usuario.ROL_ADMIN, usuario.ROL_OPERADOR)
+
+
+def acciones(cita, usuario, ahora):
+    """Botones que tienen sentido ahora. El servicio vuelve a comprobar todo al recibir el cambio."""
+    pasos = Cita.PASOS.get(cita.estado, ())
+    if not es_gestion(usuario):
+        propias = (Estado.EN_ATENCION, Estado.ATENDIDA) if cita.profesional_id == usuario.pk else ()
+        pasos = [p for p in pasos if p in propias]
+    es_hoy = timezone.localdate(cita.inicio) == timezone.localdate(ahora)
+    return [(p.value, ACCIONES[p]) for p in pasos
+            if not (p == Estado.EN_ESPERA and not es_hoy) and not (p == Estado.NO_ASISTIO and ahora < cita.inicio)]
+
+
+def cita_por_codigo(codigo, ahora):
+    """La cita a la que da acceso un código, o None si no existe o ya pasó."""
+    citas = Cita.objects.select_related('box', 'profesional', 'paciente')
+    return citas.filter(codigo=codigo.strip().upper(), fin__gt=ahora - CODIGO_SIRVE).first() if codigo else None
+
+
+def pasos_del_paciente(cita, ahora):
+    """Con su código, el paciente solo puede confirmar o cancelar, y antes de la hora."""
+    if ahora >= cita.inicio:
+        return []
+    propios = (Estado.CONFIRMADA, Estado.CANCELADA)
+    return [p.value for p in Cita.PASOS.get(cita.estado, ()) if p in propios and cita.se_puede_editar]
+
+
+def cambio_del_paciente(cita, estado, ahora):
+    if estado not in pasos_del_paciente(cita, ahora):
+        raise ValidationError('Esta cita ya no se puede cambiar desde la app. Llama a recepción.')
+    return cambiar_estado(cita, estado, ahora=ahora)
 
 
 def _autorizar(cita, estado, actor):

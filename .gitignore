@@ -61,3 +61,6 @@ Thumbs.db
 *.bak
 *.old
 *.orig
+
+# App web (se compila hacia static/app)
+node_modules/

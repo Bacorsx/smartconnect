@@ -12,12 +12,13 @@ from django.views.generic import CreateView, DeleteView, ListView, TemplateView,
 
 from accounts.mixins import RolRequeridoMixin
 from accounts.models import UsuarioApp
+from agenda import dia as agenda_dia
 from sensores.models import EventoAcceso
 from zonas.models import Departamento
 
-from . import analisis, servicios
+from . import analisis, equipos, servicios
 from .forms import PermisoForm, RetiroForm, TurnoForm
-from .models import Estadia, PermisoZona, Turno
+from .models import Alerta, Estadia, Lector, PermisoZona, Turno
 
 GESTION = [UsuarioApp.ROL_ADMIN, UsuarioApp.ROL_OPERADOR]
 
@@ -29,29 +30,29 @@ class PanelView(RolRequeridoMixin, TemplateView):
     def get_context_data(self, **kwargs):
         ahora = timezone.now()
         gestion = self.request.user.rol in GESTION
-        salas = servicios.estado_salas(ahora)
+        salas = servicios.salas_con_acciones(self.request.user, ahora)
         if not gestion:
-            propias = set(PermisoZona.objects.filter(
-                usuario=self.request.user, puede_encargar=True).values_list('zona_id', flat=True))
+            propias = servicios.salas_a_cargo_de(self.request.user)
             salas = [s for s in salas if s['zona'].pk in propias]
-        for sala in salas:
-            encargo = sala['encargo']
-            sala['puede_retirar'] = bool(encargo) and (
-                encargo.usuario_id == self.request.user.pk or self.request.user.rol == UsuarioApp.ROL_ADMIN)
-            sala['puede_tomar'] = (
-                sala['zona'].modo == Departamento.Modo.ENCARGADO and sala['clase'] in ('cerrada', 'alerta')
-                and sala['zona'].is_active
-                and servicios.puede_encargar(self.request.user, sala['zona'], ahora))
+        citas = agenda_dia.citas_de(timezone.localdate())
+        if not gestion:  # cada quien ve solo a sus propios pacientes
+            citas = [c for c in citas if c.profesional_id == self.request.user.pk]
+        agenda_dia.resumen_boxes(salas, citas)
         if not gestion:
-            return super().get_context_data(salas=salas, gestion=False, **kwargs)
+            return super().get_context_data(boxes=salas, gestion=False, **kwargs)
         hoy = EventoAcceso.objects.filter(fecha_hora__gte=analisis.inicio_dia(timezone.localdate()), tipo='INTENTO')
         return super().get_context_data(
-            salas=salas,
-            gestion=True,
+            boxes=[s for s in salas if s['zona'].atiende_pacientes],
+            otras=[s for s in salas if not s['zona'].atiende_pacientes],
+            espera=agenda_dia.en_espera(citas, ahora),
+            en_atencion=sum(c.estado == 'EN_ATENCION' for c in citas),
+            por_llegar=sum(c.estado in ('RESERVADA', 'CONFIRMADA') for c in citas),
+            gestion=True, hoy=timezone.localdate(),
             alertas=[s for s in salas if s['clase'] == 'alerta'],
+            alertas_equipos=equipos.pendientes().count(),
             total=hoy.count(),
             rechazados=hoy.filter(resultado='DENEGADO').count(),
-            eventos=EventoAcceso.objects.select_related('usuario', 'zona')[:8],
+            eventos=EventoAcceso.objects.select_related('usuario', 'zona')[:6],
             **kwargs,
         )
 
@@ -127,6 +128,7 @@ class EstacionamientoView(RolRequeridoMixin, TemplateView):
     roles_permitidos = GESTION
 
     def get_context_data(self, **kwargs):
+        equipos.cerrar_vencidas()
         return super().get_context_data(lugares=servicios.estado_estacionamientos(), **kwargs)
 
 
@@ -137,6 +139,42 @@ class LiberarCupoView(RolRequeridoMixin, View):
         servicios.liberar_cupo(get_object_or_404(Estadia, pk=pk))
         messages.success(request, 'Cupo liberado.')
         return redirect('estacionamiento')
+
+
+class EquiposView(RolRequeridoMixin, TemplateView):
+    """Estado de cada puerta. La página se actualiza sola mientras está abierta."""
+    template_name = 'accesos/equipos.html'
+    roles_permitidos = GESTION
+
+    def get_context_data(self, **kwargs):
+        equipos.cerrar_vencidas()
+        alertas = equipos.pendientes()
+        return super().get_context_data(
+            filas=equipos.estado_equipos(), alertas=alertas[:20], total_alertas=alertas.count(), **kwargs)
+
+
+class AbrirEquipoView(RolRequeridoMixin, View):
+    roles_permitidos = [UsuarioApp.ROL_ADMIN]
+
+    def post(self, request, pk):
+        equipo = get_object_or_404(Lector, pk=pk)
+        try:
+            equipos.solicitar_apertura(equipo, request.user, manual=True)
+            messages.success(request, f'Orden enviada a {equipo}. El resultado aparece en la tabla.')
+        except ValidationError as e:
+            messages.error(request, ' '.join(e.messages))
+        return redirect('equipos')
+
+
+class RevisarAlertaView(RolRequeridoMixin, View):
+    roles_permitidos = GESTION
+
+    def post(self, request, pk):
+        alerta = get_object_or_404(Alerta, pk=pk)
+        if alerta.revisada is None:
+            alerta.revisada, alerta.revisada_por = timezone.now(), request.user
+            alerta.save(update_fields=['revisada', 'revisada_por'])
+        return redirect('equipos')
 
 
 class TomarEncargoView(RolRequeridoMixin, View):

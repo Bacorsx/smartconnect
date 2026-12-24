@@ -1,12 +1,13 @@
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
+from django.utils import timezone
 from rest_framework import serializers
 
-from accesos.models import Encargo, PermisoZona, Turno
+from accesos.models import Encargo, Lector, Orden, PermisoZona, Turno
 from agenda.models import Cita, Paciente
-from agenda.servicios import es_gestion, guardar_cita
+from agenda.servicios import acciones, es_gestion, guardar_cita
 from zonas.models import Departamento
-from sensores.models import Sensor, Barrera, EventoAcceso
+from sensores.models import Sensor, EventoAcceso
 
 
 class ValidaModeloMixin:
@@ -34,7 +35,7 @@ class DepartamentoSerializer(ValidaModeloMixin, serializers.ModelSerializer):
         model = Departamento
         fields = [
             'id', 'nombre', 'descripcion', 'is_active', 'modo',
-            'hora_apertura', 'hora_cierre', 'libre_con_encargado', 'minutos_anticipo', 'cupos',
+            'hora_apertura', 'hora_cierre', 'libre_con_encargado', 'atiende_pacientes', 'minutos_anticipo', 'cupos',
         ]
 
     # Validación por campo
@@ -93,15 +94,6 @@ class SensorSerializer(serializers.ModelSerializer):
                 "Un sensor BLOQUEADO debe estar asociado a un usuario responsable."
             )
         return data
-
-
-# ---------- Barrera ----------
-
-class BarreraSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Barrera
-        fields = ['id', 'estado', 'actualizado_en']
-        read_only_fields = ['id', 'actualizado_en']
 
 
 # ---------- Evento de acceso (lectura) ----------
@@ -195,7 +187,35 @@ class CitaSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         datos = super().to_representation(instance)
+        usuario = self.context['request'].user
+        datos['estado_texto'] = instance.get_estado_display()
+        datos['acciones'] = [
+            {'estado': estado, 'texto': texto} for estado, texto in acciones(instance, usuario, timezone.now())]
         # El código abre puertas: solo lo ve quien lo entrega al paciente.
-        if not es_gestion(self.context['request'].user):
+        if not es_gestion(usuario):
             datos.pop('codigo')
         return datos
+
+
+# ---------- Equipos de las puertas ----------
+
+class LatidoSerializer(serializers.Serializer):
+    puerta = serializers.ChoiceField(choices=Lector.Puerta.choices, required=False)
+    boton_salida = serializers.BooleanField(default=False)
+    timbre = serializers.BooleanField(default=False)
+
+
+class ConfirmacionSerializer(serializers.Serializer):
+    abrio = serializers.BooleanField()
+
+
+class AperturaSerializer(serializers.Serializer):
+    manual = serializers.BooleanField(default=False)
+
+
+class OrdenSerializer(serializers.ModelSerializer):
+    detalle = serializers.CharField(source='get_estado_display', read_only=True)
+
+    class Meta:
+        model = Orden
+        fields = ['id', 'equipo', 'estado', 'detalle', 'creada', 'vence']

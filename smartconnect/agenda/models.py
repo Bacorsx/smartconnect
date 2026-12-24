@@ -79,6 +79,8 @@ class Cita(models.Model):
             raise ValidationError({'fin': 'La cita debe terminar después de empezar.'})
         if not (self.profesional_id and self.box_id and self.paciente_id):
             return
+        if not self.box.atiende_pacientes:
+            raise ValidationError({'box': 'En esta sala no se atienden pacientes.'})
         if not PermisoZona.objects.filter(
                 usuario_id=self.profesional_id, zona_id=self.box_id, puede_encargar=True).exists():
             raise ValidationError({'box': 'Ese profesional no puede quedar a cargo de esta sala.'})

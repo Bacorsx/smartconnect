@@ -14,7 +14,7 @@
   <dt>Estado</dt><dd>{{ object.get_estado_display }}</dd>
   <dt>Contacto</dt><dd>{{ object.paciente.telefono|default:"Sin teléfono" }}{% if object.paciente.correo %}, {{ object.paciente.correo }}{% endif %}</dd>
   <dt>Código de acceso</dt><dd><strong class="codigo">{{ object.codigo }}</strong><br>
-    <span class="apoyo">Abre el estacionamiento de clientes y la recepción desde 45 minutos antes de la cita. En recepción también marca la llegada.</span></dd>
+    <span class="apoyo">Abre el estacionamiento de clientes y la recepción desde 45 minutos antes de la cita. En recepción también marca la llegada. El paciente puede usarlo en la <a href="{% url 'app_web' %}">app</a>.</span></dd>
   {% if object.llego_en %}<dt>Llegó</dt><dd>{{ object.llego_en|date:"H:i" }}</dd>{% endif %}
   {% if object.atendido_en %}<dt>Atención</dt><dd>Desde las {{ object.atendido_en|date:"H:i" }}{% if object.terminado_en %} hasta las {{ object.terminado_en|date:"H:i" }}{% endif %}. Esperó {{ object.espera_minutos|floatformat:0 }} min.</dd>{% endif %}
 </dl>

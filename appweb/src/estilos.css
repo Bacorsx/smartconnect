@@ -1,0 +1,71 @@
+/* Mismo tono de la web: petróleo, y cada estado con su nombre además del color. */
+:root { --petroleo: #0d4a57; --palido: #e4f1f2; --linea: #c3d8db; --alerta: #b3321f; --espera: #ffe2a6; --apoyo: #476066; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: 'Manrope Variable', system-ui, sans-serif; font-size: 1rem; line-height: 1.45; color: #10262b; background: #fff; }
+#raiz { max-width: 560px; margin: 0 auto; min-height: 100dvh; }
+header { position: sticky; top: 0; z-index: 1; display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: calc(.5rem + env(safe-area-inset-top)) 1.25rem .5rem; background: var(--petroleo); color: #fff; }
+main { padding: 1.25rem 1.25rem 6.5rem; }
+h1 { margin: 0 0 .5rem; font-size: 1.6rem; font-weight: 800; line-height: 1.2; }
+h2 { margin: 1.75rem 0 .5rem; font-size: 1.1rem; font-weight: 700; }
+p { margin: .5rem 0; }
+a { color: var(--petroleo); font-weight: 600; }
+.apoyo { color: var(--apoyo); }
+.error { color: var(--alerta); font-weight: 600; }
+.abierta { color: var(--petroleo); font-weight: 600; }
+
+button { min-height: 48px; padding: .5rem 1.1rem; border: 1px solid var(--petroleo); border-radius: 8px; background: var(--petroleo); color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
+button:active { background: #0a3a45; }
+button:disabled { background: #eef2f3; border-color: #d5dfe1; color: #5c7278; cursor: default; }
+button.secundario { background: #fff; color: var(--petroleo); }
+button.secundario:active { background: var(--palido); }
+button.peligro { background: var(--alerta); border-color: var(--alerta); }
+button.enlace { border: 0; background: none; color: inherit; text-decoration: underline; text-underline-offset: 4px; padding-inline: 0; }
+:focus-visible { outline: 3px solid #5fa8b3; outline-offset: 2px; }
+.botones { display: flex; flex-wrap: wrap; gap: .6rem; margin: 1rem 0; }
+.botones button { flex: 1 1 auto; }
+
+.lista { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--linea); }
+.lista:empty { display: none; }
+.lista li { padding: .8rem 0; border-bottom: 1px solid var(--linea); }
+.lista li > strong, .lista li > span, .fila > div > * { display: block; }
+.fila { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.fila > div { min-width: 0; overflow-wrap: anywhere; }
+.fila > button { flex: none; max-width: 50%; }
+.derecha { text-align: right; }
+.fila .etiqueta { display: inline-block; margin-top: .3rem; padding: .05rem .5rem; border-radius: 4px; font-size: .9rem; background: #dde4e5; }
+.etiqueta.reservada { background: #fff; box-shadow: inset 0 0 0 1px #4d7d87; }
+.etiqueta.confirmada { background: #cde5e8; }
+.etiqueta.en_espera { background: var(--espera); }
+.etiqueta.en_atencion { background: var(--petroleo); color: #fff; }
+.etiqueta.no_asistio { background: #fdeeea; color: #8f2414; }
+
+.aviso { padding: .75rem 1rem; border-radius: 8px; background: var(--espera); }
+li .aviso { margin-top: .75rem; background: var(--palido); }
+.fase { margin: .75rem 0 0; padding: .75rem 1rem; border-radius: 8px; background: var(--palido); font-weight: 700; }
+.fase.timbre { background: var(--espera); }
+.fase.bien { background: var(--petroleo); color: #fff; }
+.fase.mal { background: #fdeeea; color: #8f2414; }
+
+.cita-grande { display: flex; flex-direction: column; padding: 1.25rem; border-radius: 12px; background: var(--petroleo); color: #fff; }
+.cita-grande .hora { font-size: 3.5rem; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.cita-grande .estado { margin-top: .75rem; font-weight: 700; }
+.cita-grande.terminada { background: #dde4e5; color: #10262b; }
+.codigo { letter-spacing: .14em; font-weight: 800; text-transform: uppercase; }
+.codigo-caja { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; margin-top: 1.5rem; }
+.codigo-caja .codigo { font-size: 1.7rem; }
+
+nav { position: fixed; inset: auto 0 0; display: flex; max-width: 560px; margin: 0 auto; padding-bottom: env(safe-area-inset-bottom); background: #fff; border-top: 1px solid var(--linea); }
+nav button { flex: 1; min-height: 60px; border: 0; border-top: 3px solid transparent; border-radius: 0; background: none; color: var(--apoyo); }
+nav button:active { background: var(--palido); }
+nav button[aria-current] { border-top-color: var(--petroleo); color: var(--petroleo); font-weight: 800; }
+nav button:focus-visible { outline-offset: -4px; }
+.cuenta { margin-left: .4rem; padding: 0 .45rem; border-radius: 10px; background: var(--alerta); color: #fff; font-size: .85rem; }
+
+.entrada { padding-top: 12vh; }
+.entrada .marca { color: var(--petroleo); font-weight: 800; }
+.entrada form { display: grid; gap: 1rem; margin: 1.5rem 0 .5rem; }
+label { display: grid; gap: .3rem; font-weight: 700; }
+label .apoyo { font-weight: 400; }
+input { width: 100%; min-height: 52px; padding: .5rem .9rem; border: 1px solid #6d8a90; border-radius: 8px; font: inherit; font-weight: 500; }
+input.codigo { font-size: 1.5rem; font-weight: 800; }
+@media (min-width: 600px) { nav { border-inline: 1px solid var(--linea); } }

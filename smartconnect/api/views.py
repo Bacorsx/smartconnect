@@ -1,8 +1,8 @@
 from datetime import timedelta
 
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import transaction
 from django.http import Http404
+from django.utils import timezone
 from django.utils.dateparse import parse_date
 
 from rest_framework import permissions, status, viewsets
@@ -14,23 +14,26 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from accesos import servicios
+from accesos import equipos, servicios
 from accesos.analisis import inicio_dia
 from accesos.autenticacion import EsLector, LectorAuthentication
-from accesos.models import Encargo, Lector, PermisoZona, Turno
+from accesos.models import Encargo, Lector, Orden, PermisoZona, Turno
 from agenda.models import Cita, Paciente
 from agenda.servicios import cambiar_estado, es_gestion
 
 from zonas.models import Departamento
-from sensores.models import Sensor, Barrera, EventoAcceso
+from sensores.models import Sensor, EventoAcceso
 from .serializers import (
     DepartamentoSerializer,
     SensorSerializer,
-    BarreraSerializer,
+    AperturaSerializer,
     CitaSerializer,
+    ConfirmacionSerializer,
     EventoAccesoSerializer,
     EncargoSerializer,
     IntentoSerializer,
+    LatidoSerializer,
+    OrdenSerializer,
     PacienteSerializer,
     PermisoZonaSerializer,
     RetiroSerializer,
@@ -57,7 +60,7 @@ def info(request):
         "proyecto": "SmartConnect",
         "descripcion": (
             "API RESTful para gestión de sensores RFID, zonas, "
-            "eventos de acceso y barrera."
+            "eventos de acceso y equipos de las puertas."
         ),
         "version": "1.0"
     })
@@ -67,6 +70,8 @@ def _o_400(funcion, *args, **kwargs):
     """Traduce una regla de negocio incumplida a una respuesta 400."""
     try:
         return funcion(*args, **kwargs)
+    except equipos.FaltaTimbre:
+        raise
     except DjangoValidationError as e:
         raise ValidationError({'detalle': e.messages})
 
@@ -141,41 +146,6 @@ class SensorViewSet(viewsets.ModelViewSet):
         serializer.save()
 
         return Response(serializer.data)
-
-
-class BarreraViewSet(viewsets.ModelViewSet):
-    queryset = Barrera.objects.all()
-    serializer_class = BarreraSerializer
-    permission_classes = [IsAdminOrReadOnly]
-
-    def get_object(self):
-        try:
-            return super().get_object()
-        except Http404:
-            raise NotFound("Barrera no encontrada.")
-
-    @action(detail=True, methods=['post'])
-    def abrir(self, request, pk=None):
-        return self._mover('ABIERTA', 'ABRIR')
-
-    @action(detail=True, methods=['post'])
-    def cerrar(self, request, pk=None):
-        return self._mover('CERRADA', 'CERRAR')
-
-    @transaction.atomic
-    def _mover(self, estado, accion):
-        # Estado y evento se guardan juntos o no se guarda ninguno.
-        barrera = self.get_object()
-        barrera.estado = estado
-        barrera.save()
-        EventoAcceso.objects.create(
-            usuario=self.request.user,
-            tipo='MANUAL',
-            accion=accion,
-            resultado='PERMITIDO',
-            motivo=EventoAcceso.Motivo.MANUAL,
-        )
-        return Response(self.get_serializer(barrera).data)
 
 
 class PermisoZonaViewSet(viewsets.ModelViewSet):
@@ -280,18 +250,96 @@ def intento_acceso_uid(request):
     es_salida = lector.sentido == Lector.Sentido.SALIDA
     datos = IntentoSerializer(data=request.data, context={'es_salida': es_salida})
     datos.is_valid(raise_exception=True)
-    if es_salida:
-        evento = servicios.registrar_salida(lector, **datos.validated_data)
-    elif 'codigo' in datos.validated_data:
-        evento = servicios.registrar_codigo(datos.validated_data['codigo'], lector)
-    else:
-        evento = servicios.registrar_intento(datos.validated_data['uid'], lector)
+    evento, orden = equipos.atender_lectura(lector, **datos.validated_data)
     permitido = evento.resultado == 'PERMITIDO'
     return Response(
         {
             'resultado': evento.resultado,
             'motivo': evento.motivo,
             'detalle': evento.get_motivo_display(),
+            'orden': _para_equipo(orden),
         },
         status=status.HTTP_200_OK if permitido else status.HTTP_403_FORBIDDEN,
     )
+
+
+def _para_equipo(orden):
+    # La placa no tiene reloj confiable: recibe segundos restantes, no una hora.
+    if orden is None:
+        return None
+    return {'id': orden.pk, 'accion': 'ABRIR', 'segundos': max(0, int((orden.vence - timezone.now()).total_seconds()))}
+
+
+# ---------- Órdenes: las recoge y confirma el equipo ----------
+
+@api_view(['POST'])
+@authentication_classes([LectorAuthentication])
+@permission_classes([EsLector])
+def equipo_latido(request):
+    """Aviso de cada segundo: "sigo aquí, la puerta está así". Devuelve la orden pendiente, si hay."""
+    datos = LatidoSerializer(data=request.data)
+    datos.is_valid(raise_exception=True)
+    return Response({'orden': _para_equipo(equipos.latido(request.auth, **datos.validated_data))})
+
+
+@api_view(['POST'])
+@authentication_classes([LectorAuthentication])
+@permission_classes([EsLector])
+def equipo_confirmar(request, pk):
+    datos = ConfirmacionSerializer(data=request.data)
+    datos.is_valid(raise_exception=True)
+    try:
+        orden = _o_400(equipos.confirmar, request.auth, pk, datos.validated_data['abrio'])
+    except Orden.DoesNotExist:
+        raise NotFound('Orden no encontrada.')
+    return Response(OrdenSerializer(orden).data)
+
+
+# ---------- Equipos: los usan la app y la web ----------
+
+@api_view(['GET'])
+@permission_classes([EsGestion])
+def equipo_lista(request):
+    equipos.cerrar_vencidas()
+    return Response([
+        {'id': e['equipo'].pk, 'nombre': e['equipo'].nombre, 'zona': e['equipo'].zona_id,
+         'abre_puerta': e['equipo'].controla_cierre, 'estado': e['texto'], 'puerta': e['puerta'] or None,
+         'ultimo_contacto': e['equipo'].ultimo_contacto}
+        for e in equipos.estado_equipos()
+    ])
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def equipo_abrir(request, pk):
+    """Responde 202 porque la puerta aún no se abre: el resultado se consulta en la orden."""
+    equipo = Lector.objects.filter(pk=pk).first()
+    if equipo is None:
+        raise NotFound('Equipo no encontrado.')
+    datos = AperturaSerializer(data=request.data)
+    datos.is_valid(raise_exception=True)
+    return respuesta_apertura(equipo, usuario=request.user, **datos.validated_data)
+
+
+def respuesta_apertura(equipo, **quien):
+    try:
+        evento, orden = _o_400(equipos.solicitar_apertura, equipo, **quien)
+    except equipos.FaltaTimbre as e:
+        # 409: el pedido es correcto, pero falta que alguien presione el botón de la puerta.
+        return Response({'codigo': 'falta_timbre', 'detail': e.messages[0]}, status=status.HTTP_409_CONFLICT)
+    return Response(
+        {'resultado': evento.resultado, 'motivo': evento.motivo, 'detalle': evento.get_motivo_display(),
+         'orden': OrdenSerializer(orden).data if orden else None},
+        status=status.HTTP_202_ACCEPTED if orden else status.HTTP_403_FORBIDDEN)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def orden_detalle(request, pk):
+    """Cada persona consulta solo las aperturas que pidió; gestión, todas."""
+    equipos.cerrar_vencidas()
+    ordenes = Orden.objects.all() if es_gestion(request.user) else Orden.objects.filter(evento__usuario=request.user)
+    orden = ordenes.filter(pk=pk).first()
+    if orden is None:
+        raise NotFound('Orden no encontrada.')
+    return Response(OrdenSerializer(orden).data)

@@ -1,5 +1,5 @@
 from django import forms
-from .models import Sensor, Barrera
+from .models import Sensor
 
 class BootstrapForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
@@ -20,9 +20,3 @@ class SensorForm(BootstrapForm):
         if len(uid) < 4:
             raise forms.ValidationError("El UID debe tener al menos 4 caracteres.")
         return uid
-
-
-class BarreraForm(BootstrapForm):
-    class Meta:
-        model = Barrera
-        fields = ['estado']

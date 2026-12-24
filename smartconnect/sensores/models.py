@@ -24,19 +24,6 @@ class Sensor(models.Model):
         return f"{self.uid} - {self.estado}"
 
 
-class Barrera(models.Model):
-    ESTADOS = [
-        ('ABIERTA', 'Abierta'),
-        ('CERRADA', 'Cerrada'),
-    ]
-
-    estado = models.CharField(max_length=10, choices=ESTADOS, default='CERRADA')
-    actualizado_en = models.DateTimeField(auto_now=True)
-
-    def __str__(self):
-        return f"Barrera {self.estado}"
-
-
 class EventoAcceso(models.Model):
     TIPOS = [
         ('INTENTO', 'Intento'),

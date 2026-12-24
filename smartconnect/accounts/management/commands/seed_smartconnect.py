@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from accesos.models import PermisoZona, Turno
 from accounts.models import UserPerfil, UserPerfilAsignacion, UsuarioApp
-from sensores.models import Barrera, Sensor
+from sensores.models import Sensor
 from zonas.models import Departamento
 
 Modo = Departamento.Modo
@@ -18,10 +18,10 @@ SALAS = {
     'Estacionamiento clientes': (Modo.PUBLICO, {'hora_apertura': time(8), 'hora_cierre': time(20), 'cupos': 3}),
     'Estacionamiento personal': (Modo.AUTORIZADOS, {'minutos_anticipo': 30, 'cupos': 8}),
     'Recepción y espera': (Modo.ENCARGADO, {'libre_con_encargado': True}),
-    'Box 1': (Modo.ENCARGADO, {}),
-    'Box 2': (Modo.ENCARGADO, {}),
-    'Box 3': (Modo.ENCARGADO, {}),
-    'Box 4': (Modo.ENCARGADO, {}),
+    'Box 1': (Modo.ENCARGADO, {'atiende_pacientes': True}),
+    'Box 2': (Modo.ENCARGADO, {'atiende_pacientes': True}),
+    'Box 3': (Modo.ENCARGADO, {'atiende_pacientes': True}),
+    'Box 4': (Modo.ENCARGADO, {'atiende_pacientes': True}),
     'Sala de rayos X': (Modo.AUTORIZADOS, {}),
     'Esterilización': (Modo.AUTORIZADOS, {}),
     'Bodega': (Modo.AUTORIZADOS, {}),
@@ -74,7 +74,6 @@ class Command(BaseCommand):
         for sala in COMUNES + ['Residuos clínicos']:
             self._permiso(aseo, sala)
 
-        Barrera.objects.get_or_create(pk=1)
         self.stdout.write(self.style.SUCCESS(
             f'Clínica ficticia lista: {len(SALAS)} salas y {len(PERSONAS) + 1} personas.'))
         if not self.clave:

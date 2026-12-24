@@ -21,6 +21,7 @@
             <li><a class="dropdown-item" {% if 'turno' in actual %}aria-current="page"{% endif %} href="{% url 'turno_list' %}">Turnos</a></li>
             <li><a class="dropdown-item" {% if 'permiso' in actual %}aria-current="page"{% endif %} href="{% url 'permiso_list' %}">Permisos</a></li>
             <li><a class="dropdown-item" {% if 'departamento' in actual %}aria-current="page"{% endif %} href="{% url 'departamento_list' %}">Salas</a></li>
+            <li><a class="dropdown-item" {% if actual == 'equipos' %}aria-current="page"{% endif %} href="{% url 'equipos' %}">Equipos</a></li>
             <li><a class="dropdown-item" {% if 'sensor' in actual %}aria-current="page"{% endif %} href="{% url 'sensor_list' %}">Tarjetas</a></li>
             {% if user.rol == 'ADMIN' %}<li><a class="dropdown-item" {% if 'usuario' in actual %}aria-current="page"{% endif %} href="{% url 'usuario_list' %}">Personas</a></li>{% endif %}
           </ul>
