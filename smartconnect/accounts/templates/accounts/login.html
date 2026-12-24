@@ -9,9 +9,8 @@
       <div class="card-body">
         <form method="post">
           {% csrf_token %}
-          {{ form.non_field_errors }}
           <div class="mb-3">
-            <label for="{{ form.username.id_for_label }}" class="form-label">Usuario</label>
+            <label for="{{ form.username.id_for_label }}" class="form-label">Correo</label>
             {{ form.username }}
           </div>
           <div class="mb-3">

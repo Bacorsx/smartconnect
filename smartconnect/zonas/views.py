@@ -1,3 +1,6 @@
+from django.contrib import messages
+from django.db.models import ProtectedError
+from django.shortcuts import redirect
 from django.urls import reverse_lazy
 from django.views.generic import ListView, CreateView, UpdateView, DeleteView
 from accounts.mixins import RolRequeridoMixin
@@ -20,7 +23,7 @@ class DepartamentoCreateView(RolRequeridoMixin, CreateView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        ctx['title'] = 'Crear departamento / zona'
+        ctx['title'] = 'Crear sala'
         ctx['submit_label'] = 'Guardar'
         ctx['cancel_url'] = self.success_url
         return ctx
@@ -28,7 +31,7 @@ class DepartamentoCreateView(RolRequeridoMixin, CreateView):
 class DepartamentoUpdateView(DepartamentoCreateView, UpdateView):
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        ctx['title'] = 'Editar departamento / zona'
+        ctx['title'] = 'Editar sala'
         return ctx
 
 class DepartamentoDeleteView(RolRequeridoMixin, DeleteView):
@@ -39,6 +42,13 @@ class DepartamentoDeleteView(RolRequeridoMixin, DeleteView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        ctx['title'] = 'Eliminar departamento / zona'
+        ctx['title'] = 'Eliminar sala'
         ctx['cancel_url'] = self.success_url
         return ctx
+
+    def form_valid(self, form):
+        try:
+            return super().form_valid(form)
+        except ProtectedError:
+            messages.error(self.request, 'La sala tiene tarjetas o lectores asociados. Desactívala en vez de eliminarla.')
+            return redirect(self.success_url)

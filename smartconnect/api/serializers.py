@@ -1,14 +1,39 @@
+from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
+
+from accesos.models import Encargo, PermisoZona, Turno
 from zonas.models import Departamento
 from sensores.models import Sensor, Barrera, EventoAcceso
 
 
+class ValidaModeloMixin:
+    """Aplica también las reglas de `Model.clean`, para que API y web validen igual."""
+
+    def validate(self, data):
+        data = super().validate(data)
+        campos = {f: getattr(self.instance, f) for f in self._campos_modelo() if self.instance} | data
+        copia = self.Meta.model(**campos)
+        copia.pk = self.instance.pk if self.instance else None
+        try:
+            copia.clean()
+        except DjangoValidationError as e:
+            raise serializers.ValidationError(serializers.as_serializer_error(e))
+        return data
+
+    def _campos_modelo(self):
+        return [n for n, f in self.fields.items() if not f.read_only]
+
+
 # ---------- Departamento / Zona ----------
 
-class DepartamentoSerializer(serializers.ModelSerializer):
+class DepartamentoSerializer(ValidaModeloMixin, serializers.ModelSerializer):
     class Meta:
         model = Departamento
-        fields = ['id', 'nombre', 'descripcion', 'is_active']
+        fields = [
+            'id', 'nombre', 'descripcion', 'is_active', 'modo',
+            'hora_apertura', 'hora_cierre', 'libre_con_encargado', 'minutos_anticipo',
+        ]
 
     # Validación por campo
     def validate_nombre(self, value):
@@ -20,7 +45,9 @@ class DepartamentoSerializer(serializers.ModelSerializer):
 
     # Validación global
     def validate(self, data):
-        if not data.get('is_active', True) and not data.get('descripcion'):
+        data = super().validate(data)
+        descripcion = data.get('descripcion', getattr(self.instance, 'descripcion', ''))
+        if not data.get('is_active', True) and not descripcion:
             raise serializers.ValidationError(
                 "Si desactivas un departamento, debes agregar una descripción/motivo."
             )
@@ -40,10 +67,14 @@ class SensorSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'creado_en', 'actualizado_en']
 
     def validate_uid(self, value):
-        if len(value.strip()) < 4:
+        value = value.strip().upper()
+        if len(value) < 4:
             raise serializers.ValidationError(
                 "El UID debe tener al menos 4 caracteres."
             )
+        otras = Sensor.objects.filter(uid__iexact=value).exclude(pk=getattr(self.instance, 'pk', None))
+        if otras.exists():
+            raise serializers.ValidationError("Ya existe una tarjeta con este UID.")
         return value
 
     def validate_estado(self, value):
@@ -53,8 +84,9 @@ class SensorSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, data):
-        # ejemplo: si sensor está BLOQUEADO no puede tener usuario nulo
-        if data.get('estado') == 'BLOQUEADO' and data.get('usuario') is None:
+        # En una edición parcial, el dueño puede venir de la tarjeta ya guardada.
+        usuario = data.get('usuario', getattr(self.instance, 'usuario', None))
+        if data.get('estado') == 'BLOQUEADO' and usuario is None:
             raise serializers.ValidationError(
                 "Un sensor BLOQUEADO debe estar asociado a un usuario responsable."
             )
@@ -73,67 +105,50 @@ class BarreraSerializer(serializers.ModelSerializer):
 # ---------- Evento de acceso (lectura) ----------
 
 class EventoAccesoSerializer(serializers.ModelSerializer):
-    sensor_uid = serializers.CharField(source='sensor.uid', read_only=True)
-    usuario_email = serializers.EmailField(source='usuario.email', read_only=True)
+    # default=None: un intento con tarjeta desconocida no tiene tarjeta ni persona.
+    usuario_email = serializers.EmailField(source='usuario.email', read_only=True, default=None)
+    zona_nombre = serializers.CharField(source='zona.nombre', read_only=True, default=None)
+    motivo_texto = serializers.CharField(source='get_motivo_display', read_only=True)
 
     class Meta:
         model = EventoAcceso
         fields = [
             'id',
-            'sensor', 'sensor_uid',
+            'sensor', 'uid_leido',
             'usuario', 'usuario_email',
-            'tipo', 'accion', 'resultado',
+            'zona', 'zona_nombre', 'lector',
+            'tipo', 'accion', 'resultado', 'motivo', 'motivo_texto',
             'detalle', 'fecha_hora',
         ]
 
 
-# ---------- Evento de acceso (creación + barrera) ----------
+# ---------- Permisos, turnos y encargados ----------
 
-class EventoCreateSerializer(serializers.Serializer):
-    """
-    Recibe un UID y una acción (ABRIR/CERRAR), decide si se permite
-    y opcionalmente actualiza la barrera.
-    """
-    uid = serializers.CharField()
-    accion = serializers.ChoiceField(choices=["ABRIR", "CERRAR"])
-    tipo = serializers.ChoiceField(choices=["INTENTO", "MANUAL"], default="INTENTO")
-    detalle = serializers.CharField(required=False, allow_blank=True)
+class PermisoZonaSerializer(ValidaModeloMixin, serializers.ModelSerializer):
+    class Meta:
+        model = PermisoZona
+        fields = ['id', 'usuario', 'zona', 'puede_encargar', 'momento', 'desde', 'hasta']
 
-    def validate(self, data):
-        uid = data["uid"]
 
-        try:
-            sensor = Sensor.objects.get(uid=uid)
-        except Sensor.DoesNotExist:
-            raise serializers.ValidationError({"uid": "Sensor no encontrado"})
+class TurnoSerializer(ValidaModeloMixin, serializers.ModelSerializer):
+    class Meta:
+        model = Turno
+        fields = ['id', 'usuario', 'inicio', 'fin']
 
-        data["sensor"] = sensor
-        return data
 
-    def create(self, validated_data):
-        sensor = validated_data["sensor"]
-        accion = validated_data["accion"]
-        tipo = validated_data["tipo"]
-        detalle = validated_data.get("detalle", "")
+class EncargoSerializer(serializers.ModelSerializer):
+    usuario_nombre = serializers.CharField(source='usuario.name', read_only=True)
 
-        # Determinar si el acceso es permitido
-        if sensor.estado in ["BLOQUEADO", "PERDIDO", "INACTIVO"]:
-            resultado = "DENEGADO"
-        else:
-            resultado = "PERMITIDO"
-            # Control de barrera solo si es permitido
-            barrera = Barrera.objects.first()
-            if barrera:
-                barrera.estado = "ABIERTA" if accion == "ABRIR" else "CERRADA"
-                barrera.save()
+    class Meta:
+        model = Encargo
+        fields = ['id', 'zona', 'usuario', 'usuario_nombre', 'inicio', 'fin', 'cierre']
 
-        evento = EventoAcceso.objects.create(
-            sensor=sensor,
-            usuario=sensor.usuario,  # Usuario vinculado al sensor (si existe)
-            tipo=tipo,
-            accion=accion,
-            resultado=resultado,
-            detalle=detalle
-        )
 
-        return evento
+class RetiroSerializer(serializers.Serializer):
+    traspasar_a = serializers.PrimaryKeyRelatedField(
+        queryset=get_user_model().objects.all(), required=False, allow_null=True)
+    sala_vacia = serializers.BooleanField(default=False)
+
+
+class IntentoSerializer(serializers.Serializer):
+    uid = serializers.CharField(max_length=64)

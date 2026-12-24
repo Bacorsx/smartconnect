@@ -11,14 +11,15 @@ class BootstrapModelForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         for field in self.fields.values():
             if not isinstance(field.widget, (forms.CheckboxInput, forms.RadioSelect)):
-                field.widget.attrs['class'] = 'form-control'
+                es_lista = isinstance(field.widget, forms.Select)
+                field.widget.attrs['class'] = 'form-select' if es_lista else 'form-control'
 
 
 class UsuarioForm(BootstrapModelForm):
     """
     Formulario correcto para UsuarioApp:
     - NO usa username, first_name, last_name
-    - Permite elegir PERFIL (ADMIN / OPERADOR)
+    - Permite elegir PERFIL (ADMIN / OPERADOR / TRABAJADOR)
     - Maneja password y confirmación
     """
 

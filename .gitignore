@@ -25,7 +25,6 @@ db.sqlite3
 # Media and static
 /media/
 staticfiles/
-static/
 
 # Local env variables
 .env

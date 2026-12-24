@@ -6,7 +6,7 @@ from .models import Sensor, Barrera
 from .forms import SensorForm, BarreraForm
 
 class SensorListView(RolRequeridoMixin, ListView):
-    model = Sensor
+    queryset = Sensor.objects.select_related('departamento', 'usuario').order_by('uid')
     template_name = 'sensores/sensor_list.html'
     roles_permitidos = [UsuarioApp.ROL_ADMIN, UsuarioApp.ROL_OPERADOR]
 
@@ -20,7 +20,7 @@ class SensorCreateView(RolRequeridoMixin, CreateView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        ctx['title'] = 'Registrar Sensor'
+        ctx['title'] = 'Registrar tarjeta'
         ctx['submit_label'] = 'Guardar'
         ctx['cancel_url'] = self.success_url
         return ctx
@@ -31,7 +31,7 @@ class SensorUpdateView(SensorCreateView, UpdateView):
     
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        ctx['title'] = 'Editar Sensor'
+        ctx['title'] = 'Editar tarjeta'
         return ctx
 
 
@@ -43,6 +43,6 @@ class SensorDeleteView(RolRequeridoMixin, DeleteView):
 
     def get_context_data(self, **kwargs):
         ctx = super().get_context_data(**kwargs)
-        ctx['title'] = 'Eliminar Sensor'
+        ctx['title'] = 'Eliminar tarjeta'
         ctx['cancel_url'] = self.success_url
         return ctx

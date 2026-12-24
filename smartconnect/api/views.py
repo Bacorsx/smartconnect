@@ -1,11 +1,23 @@
-from django.http import Http404
+from datetime import timedelta
 
-from rest_framework import viewsets, status, permissions
-from rest_framework.decorators import api_view, permission_classes, action
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.db import transaction
+from django.http import Http404
+from django.utils.dateparse import parse_date
+
+from rest_framework import permissions, status, viewsets
+from rest_framework.decorators import (
+    action, api_view, authentication_classes, permission_classes,
+)
 from rest_framework.exceptions import NotFound, ValidationError
-from rest_framework.response import Response
-from rest_framework.views import APIView
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import IsAuthenticated
+from rest_framework.response import Response
+
+from accesos import servicios
+from accesos.analisis import inicio_dia
+from accesos.autenticacion import EsLector, LectorAuthentication
+from accesos.models import Encargo, PermisoZona, Turno
 
 from zonas.models import Departamento
 from sensores.models import Sensor, Barrera, EventoAcceso
@@ -14,7 +26,11 @@ from .serializers import (
     SensorSerializer,
     BarreraSerializer,
     EventoAccesoSerializer,
-    EventoCreateSerializer,
+    EncargoSerializer,
+    IntentoSerializer,
+    PermisoZonaSerializer,
+    RetiroSerializer,
+    TurnoSerializer,
 )
 from .permissions import IsAdminOrReadOnly
 
@@ -43,6 +59,14 @@ def info(request):
     })
 
 
+def _o_400(funcion, *args, **kwargs):
+    """Traduce una regla de negocio incumplida a una respuesta 400."""
+    try:
+        return funcion(*args, **kwargs)
+    except DjangoValidationError as e:
+        raise ValidationError({'detalle': e.messages})
+
+
 # ---------- ViewSets CRUD ----------
 
 class DepartamentoViewSet(viewsets.ModelViewSet):
@@ -55,6 +79,27 @@ class DepartamentoViewSet(viewsets.ModelViewSet):
             return super().get_object()
         except Http404:
             raise NotFound("Departamento / zona no encontrada.")
+
+    # Un encargado puede no tener rol de gestión: basta con estar identificado,
+    # y el servicio comprueba si le corresponde.
+    @action(detail=True, methods=['post'], permission_classes=[IsAuthenticated])
+    def tomar_encargo(self, request, pk=None):
+        encargo = _o_400(servicios.tomar_encargo, self.get_object(), request.user)
+        return Response(EncargoSerializer(encargo).data, status=status.HTTP_201_CREATED)
+
+    @action(detail=True, methods=['post'], permission_classes=[IsAuthenticated])
+    def retirar_encargo(self, request, pk=None):
+        datos = RetiroSerializer(data=request.data)
+        datos.is_valid(raise_exception=True)
+        nuevo = _o_400(servicios.retirar_encargo, self.get_object(), request.user, **datos.validated_data)
+        return Response({'encargado': EncargoSerializer(nuevo).data if nuevo else None})
+
+    @action(detail=False)
+    def estado(self, request):
+        return Response([
+            {'id': s['zona'].pk, 'nombre': s['zona'].nombre, 'estado': s['clase'], 'texto': s['texto']}
+            for s in servicios.estado_salas()
+        ])
 
 
 class SensorViewSet(viewsets.ModelViewSet):
@@ -98,128 +143,97 @@ class BarreraViewSet(viewsets.ModelViewSet):
 
     @action(detail=True, methods=['post'])
     def abrir(self, request, pk=None):
-        barrera = self.get_object()
-        barrera.estado = 'ABIERTA'
-        barrera.save()
-
-        EventoAcceso.objects.create(
-            sensor=None,
-            usuario=request.user,
-            tipo='MANUAL',
-            accion='ABRIR',
-            resultado='PERMITIDO',
-            detalle='Apertura manual desde API',
-        )
-        return Response(self.get_serializer(barrera).data)
+        return self._mover('ABIERTA', 'ABRIR')
 
     @action(detail=True, methods=['post'])
     def cerrar(self, request, pk=None):
-        barrera = self.get_object()
-        barrera.estado = 'CERRADA'
-        barrera.save()
+        return self._mover('CERRADA', 'CERRAR')
 
+    @transaction.atomic
+    def _mover(self, estado, accion):
+        # Estado y evento se guardan juntos o no se guarda ninguno.
+        barrera = self.get_object()
+        barrera.estado = estado
+        barrera.save()
         EventoAcceso.objects.create(
-            sensor=None,
-            usuario=request.user,
+            usuario=self.request.user,
             tipo='MANUAL',
-            accion='CERRAR',
+            accion=accion,
             resultado='PERMITIDO',
-            detalle='Cierre manual desde API',
+            motivo=EventoAcceso.Motivo.MANUAL,
         )
         return Response(self.get_serializer(barrera).data)
+
+
+class PermisoZonaViewSet(viewsets.ModelViewSet):
+    queryset = PermisoZona.objects.select_related('usuario', 'zona')
+    serializer_class = PermisoZonaSerializer
+    permission_classes = [IsAdminOrReadOnly]
+
+
+class TurnoViewSet(viewsets.ModelViewSet):
+    queryset = Turno.objects.select_related('usuario')
+    serializer_class = TurnoSerializer
+    permission_classes = [IsAdminOrReadOnly]
+
+
+class EncargoViewSet(viewsets.ReadOnlyModelViewSet):
+    queryset = Encargo.objects.select_related('usuario')
+    serializer_class = EncargoSerializer
+    permission_classes = [IsAdminOrReadOnly]
+
+
+class Paginacion(PageNumberPagination):
+    page_size = 50
+    page_size_query_param = 'por_pagina'
+    max_page_size = 500
 
 
 class EventoAccesoViewSet(viewsets.ReadOnlyModelViewSet):
     """
-    Historial de eventos (solo lectura).
-    Admin y Operador pueden ver.
+    Historial de accesos. Filtros: resultado, motivo, zona, desde y hasta (AAAA-MM-DD).
     """
-    queryset = EventoAcceso.objects.select_related('sensor', 'usuario')
+    queryset = EventoAcceso.objects.select_related('usuario', 'zona')
     serializer_class = EventoAccesoSerializer
     permission_classes = [IsAdminOrReadOnly]
+    pagination_class = Paginacion
+
+    def get_queryset(self):
+        eventos, params = super().get_queryset(), self.request.query_params
+        for campo in ('resultado', 'motivo'):
+            if params.get(campo):
+                eventos = eventos.filter(**{campo: params[campo].upper()})
+        if params.get('zona'):
+            if not params['zona'].isdecimal():
+                raise ValidationError({'zona': 'Debe ser el número de la sala.'})
+            eventos = eventos.filter(zona_id=params['zona'])
+        for nombre, filtro, extra in (('desde', 'fecha_hora__gte', 0), ('hasta', 'fecha_hora__lt', 1)):
+            if params.get(nombre):
+                try:
+                    fecha = parse_date(params[nombre])
+                except ValueError:
+                    fecha = None
+                if fecha is None:
+                    raise ValidationError({nombre: 'Usa el formato AAAA-MM-DD.'})
+                eventos = eventos.filter(**{filtro: inicio_dia(fecha + timedelta(days=extra))})
+        return eventos
 
 
-# ---------- Crear evento + controlar barrera ----------
-
-class EventoCreateAPI(APIView):
-    """
-    Recibe uid + acción, decide PERMITIDO/DENEGADO y actualiza barrera si corresponde.
-    """
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request):
-        serializer = EventoCreateSerializer(data=request.data)
-
-        if serializer.is_valid():
-            evento = serializer.save()
-
-            return Response({
-                "mensaje": "Evento procesado correctamente",
-                "sensor": evento.sensor.uid,
-                "resultado": evento.resultado,
-                "accion": evento.accion,
-                "tipo": evento.tipo,
-                "barrera_estado": (
-                    Barrera.objects.first().estado
-                    if Barrera.objects.exists() else "SIN_BARRERA"
-                ),
-                "fecha": evento.fecha_hora
-            }, status=status.HTTP_201_CREATED)
-
-        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-
-
-# ---------- Endpoint especial: intento de acceso (para NodeMCU) ----------
+# ---------- Intento de acceso (lo envía el lector) ----------
 
 @api_view(['POST'])
-@permission_classes([permissions.AllowAny])  # o IsAuthenticated si quieres protegerlo
+@authentication_classes([LectorAuthentication])
+@permission_classes([EsLector])
 def intento_acceso_uid(request):
-    uid = request.data.get('uid')
-
-    if not uid:
-        raise ValidationError({"uid": "Este campo es requerido."})
-
-    try:
-        sensor = Sensor.objects.get(uid=uid)
-    except Sensor.DoesNotExist:
-        EventoAcceso.objects.create(
-            sensor=None,
-            usuario=None,
-            tipo='INTENTO',
-            accion='INTENTO',
-            resultado='DENEGADO',
-            detalle='UID no registrado en el sistema',
-        )
-        return Response(
-            {"resultado": "DENEGADO", "detalle": "UID no válido"},
-            status=status.HTTP_404_NOT_FOUND,
-        )
-
-    # Sensor existe: validar estado
-    if sensor.estado in ['INACTIVO', 'BLOQUEADO', 'PERDIDO']:
-        EventoAcceso.objects.create(
-            sensor=sensor,
-            usuario=sensor.usuario,
-            tipo='INTENTO',
-            accion='INTENTO',
-            resultado='DENEGADO',
-            detalle=f"Sensor en estado {sensor.estado}",
-        )
-        return Response(
-            {"resultado": "DENEGADO", "detalle": "Sensor no autorizado"},
-            status=status.HTTP_403_FORBIDDEN,
-        )
-
-    # Acceso permitido
-    EventoAcceso.objects.create(
-        sensor=sensor,
-        usuario=sensor.usuario,
-        tipo='INTENTO',
-        accion='INTENTO',
-        resultado='PERMITIDO',
-        detalle='Acceso concedido',
-    )
+    datos = IntentoSerializer(data=request.data)
+    datos.is_valid(raise_exception=True)
+    evento = servicios.registrar_intento(datos.validated_data['uid'], request.auth)
+    permitido = evento.resultado == 'PERMITIDO'
     return Response(
-        {"resultado": "PERMITIDO", "detalle": "Acceso autorizado"},
-        status=status.HTTP_200_OK,
+        {
+            'resultado': evento.resultado,
+            'motivo': evento.motivo,
+            'detalle': evento.get_motivo_display(),
+        },
+        status=status.HTTP_200_OK if permitido else status.HTTP_403_FORBIDDEN,
     )

@@ -1,0 +1,7 @@
+{% extends 'base.html' %}
+{% block title %}No tienes permiso para ver esta página - SmartConnect{% endblock %}
+{% block content %}
+<h1 class="mb-3">No tienes permiso para ver esta página</h1>
+<p>Si necesitas acceso, pídelo a un administrador.</p>
+<a class="btn btn-primary" href="{% url 'home' %}">Volver al inicio</a>
+{% endblock %}

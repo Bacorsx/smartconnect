@@ -1,31 +1,41 @@
-<nav class="navbar navbar-expand-lg navbar-dark bg-dark">
-  <div class="container-fluid">
-    <a class="navbar-brand" href="{% url 'home' %}">SmartConnect</a>
-    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNavbar">
+{% with actual=request.resolver_match.url_name|default:'' %}
+<nav class="navbar navbar-expand-lg navbar-dark">
+  <div class="container">
+    <a class="navbar-brand fw-bold" href="{% url 'home' %}">SmartConnect</a>
+    <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#mainNavbar"
+            aria-controls="mainNavbar" aria-expanded="false" aria-label="Abrir menú">
       <span class="navbar-toggler-icon"></span>
     </button>
 
     <div class="collapse navbar-collapse" id="mainNavbar">
-      <ul class="navbar-nav me-auto mb-2 mb-lg-0">
-        <li class="nav-item"><a class="nav-link" href="{% url 'departamento_list' %}">Zonas</a></li>
-        <li class="nav-item"><a class="nav-link" href="{% url 'sensor_list' %}">Sensores</a></li>
+      {% if user.rol == 'ADMIN' or user.rol == 'OPERADOR' %}
+      <ul class="navbar-nav me-auto">
+        <li class="nav-item"><a class="nav-link" {% if actual == 'evento_list' %}aria-current="page"{% endif %} href="{% url 'evento_list' %}">Historial</a></li>
+        <li class="nav-item"><a class="nav-link" {% if actual == 'analisis' %}aria-current="page"{% endif %} href="{% url 'analisis' %}">Análisis</a></li>
+        <li class="nav-item"><a class="nav-link" {% if 'turno' in actual %}aria-current="page"{% endif %} href="{% url 'turno_list' %}">Turnos</a></li>
+        <li class="nav-item"><a class="nav-link" {% if 'permiso' in actual %}aria-current="page"{% endif %} href="{% url 'permiso_list' %}">Permisos</a></li>
+        <li class="nav-item"><a class="nav-link" {% if 'departamento' in actual %}aria-current="page"{% endif %} href="{% url 'departamento_list' %}">Salas</a></li>
+        <li class="nav-item"><a class="nav-link" {% if 'sensor' in actual %}aria-current="page"{% endif %} href="{% url 'sensor_list' %}">Tarjetas</a></li>
+        {% if user.rol == 'ADMIN' %}
+        <li class="nav-item"><a class="nav-link" {% if 'usuario' in actual %}aria-current="page"{% endif %} href="{% url 'usuario_list' %}">Personas</a></li>
+        {% endif %}
       </ul>
+      {% endif %}
 
-      <ul class="navbar-nav ms-auto">
+      <ul class="navbar-nav ms-auto align-items-lg-center">
         {% if user.is_authenticated %}
+          <li class="nav-item"><span class="navbar-text me-3">{{ user.name }}</span></li>
           <li class="nav-item">
-            <span class="navbar-text me-2">Hola, {{ user.username }} ({{ user.rol }})</span>
-          </li>
-          <li class="nav-item">
-            <a class="nav-link" href="{% url 'logout' %}">Cerrar sesión</a>
+            <form method="post" action="{% url 'logout' %}">
+              {% csrf_token %}
+              <button type="submit" class="btn btn-sm btn-outline-light">Cerrar sesión</button>
+            </form>
           </li>
         {% else %}
-          <li class="nav-item">
-            <a class="nav-link" href="{% url 'login' %}">Ingresar</a>
-          </li>
+          <li class="nav-item"><a class="nav-link" href="{% url 'login' %}">Ingresar</a></li>
         {% endif %}
       </ul>
     </div>
   </div>
 </nav>
-
+{% endwith %}

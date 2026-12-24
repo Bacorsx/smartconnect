@@ -6,12 +6,20 @@ class BootstrapModelForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         for field in self.fields.values():
             if not isinstance(field.widget, (forms.CheckboxInput, forms.RadioSelect)):
-                field.widget.attrs['class'] = 'form-control'
+                es_lista = isinstance(field.widget, forms.Select)
+                field.widget.attrs['class'] = 'form-select' if es_lista else 'form-control'
 
 class DepartamentoForm(BootstrapModelForm):
     class Meta:
         model = Departamento
-        fields = ['nombre', 'descripcion', 'is_active']
+        fields = [
+            'nombre', 'descripcion', 'modo', 'hora_apertura', 'hora_cierre',
+            'libre_con_encargado', 'minutos_anticipo', 'is_active',
+        ]
+        widgets = {
+            'hora_apertura': forms.TimeInput(attrs={'type': 'time'}, format='%H:%M'),
+            'hora_cierre': forms.TimeInput(attrs={'type': 'time'}, format='%H:%M'),
+        }
 
     def clean_nombre(self):
         nombre = self.cleaned_data['nombre'].strip()

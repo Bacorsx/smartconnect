@@ -1,143 +1,99 @@
+import os
+from datetime import datetime, time, timedelta
+
 from django.core.management.base import BaseCommand
+from django.db import transaction
 from django.utils import timezone
-from accounts.models import UsuarioApp, UserPerfil, UserPerfilAsignacion
+
+from accesos.models import PermisoZona, Turno
+from accounts.models import UserPerfil, UserPerfilAsignacion, UsuarioApp
+from sensores.models import Barrera, Sensor
 from zonas.models import Departamento
-from sensores.models import Sensor, Barrera, EventoAcceso
+
+Modo = Departamento.Modo
+DIAS_CON_TURNO = 7
+
+# nombre: (modo, opciones)
+SALAS = {
+    'Estacionamiento clientes': (Modo.PUBLICO, {'hora_apertura': time(8), 'hora_cierre': time(20)}),
+    'Estacionamiento personal': (Modo.AUTORIZADOS, {'minutos_anticipo': 30}),
+    'Recepción y espera': (Modo.ENCARGADO, {'libre_con_encargado': True}),
+    'Box 1': (Modo.ENCARGADO, {}),
+    'Box 2': (Modo.ENCARGADO, {}),
+    'Box 3': (Modo.ENCARGADO, {}),
+    'Box 4': (Modo.ENCARGADO, {}),
+    'Sala de rayos X': (Modo.AUTORIZADOS, {}),
+    'Esterilización': (Modo.AUTORIZADOS, {}),
+    'Bodega': (Modo.AUTORIZADOS, {}),
+    'Residuos clínicos': (Modo.AUTORIZADOS, {}),
+    'Oficina': (Modo.ENCARGADO, {}),
+    'Comedor': (Modo.AUTORIZADOS, {}),
+}
+BOXES = ['Box 1', 'Box 2', 'Box 3', 'Box 4']
+COMUNES = ['Estacionamiento personal', 'Comedor', 'Recepción y espera']
+
+# correo: (nombre, perfil, uid, inicio, fin, salas a cargo, salas permitidas)
+PERSONAS = {
+    'administracion': ('Marta Rivas', 'ADMIN', 'DE0001A1', 8, 18, ['Oficina'], ['Bodega', 'Residuos clínicos']),
+    'recepcion': ('Paula Soto', 'OPERADOR', 'DE0002B2', 8, 20, ['Recepción y espera'], ['Oficina']),
+    'dra.leiva': ('Carla Leiva', 'TRABAJADOR', 'DE0003C3', 9, 14, ['Box 1'], ['Sala de rayos X']),
+    'dr.munoz': ('Andrés Muñoz', 'TRABAJADOR', 'DE0004D4', 9, 18, ['Box 2', 'Box 1'], ['Sala de rayos X']),
+    'dra.pinto': ('Elena Pinto', 'TRABAJADOR', 'DE0005E5', 14, 19, ['Box 3', 'Box 1'], ['Sala de rayos X']),
+    'asistente': ('Diego Araya', 'TRABAJADOR', 'DE0006F6', 9, 18, [], BOXES + ['Esterilización', 'Bodega']),
+}
+ASEO = ('aseo', 'Rosa Fuentes', 'DE0007A7', 18, 21)
 
 
 class Command(BaseCommand):
-    help = "Carga datos iniciales para SmartConnect (perfiles, usuarios, zonas, sensores)"
+    help = (
+        'Carga una clínica FICTICIA: salas, personas, tarjetas, permisos y turnos de una semana. '
+        'Puede ejecutarse varias veces sin duplicar. Las cuentas nuevas usan la clave de la '
+        'variable de entorno SEED_PASSWORD; sin ella, quedan sin clave.'
+    )
 
-    def handle(self, *args, **kwargs):
+    @transaction.atomic
+    def handle(self, *args, **opciones):
+        self.clave = os.getenv('SEED_PASSWORD')
+        self.salas = {
+            nombre: Departamento.objects.get_or_create(nombre=nombre, defaults={'modo': modo, **extra})[0]
+            for nombre, (modo, extra) in SALAS.items()
+        }
+        for correo, (nombre, perfil, uid, inicio, fin, cargo, permitidas) in PERSONAS.items():
+            persona = self._persona(correo, nombre, perfil, uid, inicio, fin)
+            for sala in cargo + permitidas + COMUNES:
+                self._permiso(persona, sala, puede_encargar=sala in cargo)
 
-        self.stdout.write(self.style.WARNING("Iniciando carga de datos..."))
+        correo, nombre, uid, inicio, fin = ASEO
+        aseo = self._persona(correo, nombre, 'TRABAJADOR', uid, inicio, fin)
+        for sala in BOXES + ['Oficina']:
+            self._permiso(aseo, sala, momento=PermisoZona.Momento.SIN_ENCARGADO)
+        for sala in COMUNES + ['Residuos clínicos']:
+            self._permiso(aseo, sala)
 
-        # ==================================
-        # 1. Perfiles
-        # ==================================
-        perfiles = ["ADMIN", "OPERADOR"]
-        perfil_objs = {}
+        Barrera.objects.get_or_create(pk=1)
+        self.stdout.write(self.style.SUCCESS(
+            f'Clínica ficticia lista: {len(SALAS)} salas y {len(PERSONAS) + 1} personas.'))
+        if not self.clave:
+            self.stdout.write('Define SEED_PASSWORD o usa "manage.py changepassword <correo>" para poder ingresar.')
 
-        for nombre in perfiles:
-            obj, created = UserPerfil.objects.get_or_create(nombre=nombre)
-            perfil_objs[nombre] = obj
-            msg = "CREADO" if created else "EXISTE"
-            self.stdout.write(f"Perfil {nombre}: {msg}")
+    def _persona(self, correo, nombre, perfil, uid, inicio, fin):
+        persona, creada = UsuarioApp.objects.get_or_create(
+            email=f'{correo}@clinica.example', defaults={'name': nombre, 'is_active': True})
+        if creada:
+            persona.set_password(self.clave)  # sin clave, Django deja la cuenta sin ingreso posible
+            rol, _ = UserPerfil.objects.get_or_create(nombre=perfil)
+            persona.active_asignacion = UserPerfilAsignacion.objects.create(user=persona, perfil=rol)
+            persona.save()
+        Sensor.objects.get_or_create(uid=uid, defaults={
+            'alias': f'Tarjeta de {nombre}', 'usuario': persona,
+            'departamento': self.salas['Estacionamiento personal'],
+        })
+        hoy = timezone.localdate()
+        for dia in (hoy + timedelta(days=n) for n in range(DIAS_CON_TURNO)):
+            desde, hasta = (timezone.make_aware(datetime.combine(dia, time(h))) for h in (inicio, fin))
+            if not Turno.objects.filter(usuario=persona, inicio__lt=hasta, fin__gt=desde).exists():
+                Turno.objects.create(usuario=persona, inicio=desde, fin=hasta)
+        return persona
 
-        # ==================================
-        # 2. Usuarios base
-        # ==================================
-
-        # ADMIN
-        admin_email = "admin@smartconnect.cl"
-        admin, created = UsuarioApp.objects.get_or_create(
-            email=admin_email,
-            defaults={
-                "name": "Admin General",
-                "is_active": True,
-                "is_staff": True,
-            }
-        )
-        if created:
-            admin.set_password("Admin12345")
-            admin.save()
-            self.stdout.write(self.style.SUCCESS(f"Usuario ADMIN creado: {admin_email} / Admin12345"))
-        else:
-            self.stdout.write(f"Usuario ADMIN ya existe: {admin_email}")
-
-        # asignación perfil admin
-        UserPerfilAsignacion.objects.update_or_create(
-            user=admin,
-            perfil=perfil_objs["ADMIN"],
-            ended_at=None,
-            defaults={}
-        )
-        admin.active_asignacion = UserPerfilAsignacion.objects.get(user=admin, ended_at=None)
-        admin.save()
-
-        # OPERADOR
-        op_email = "operador@smartconnect.cl"
-        operador, created = UsuarioApp.objects.get_or_create(
-            email=op_email,
-            defaults={
-                "name": "Operador Base",
-                "is_active": True,
-                "is_staff": False,
-            }
-        )
-        if created:
-            operador.set_password("Operador123")
-            operador.save()
-            self.stdout.write(self.style.SUCCESS(f"Usuario OPERADOR creado: {op_email} / Operador123"))
-        else:
-            self.stdout.write(f"Usuario OPERADOR ya existe: {op_email}")
-
-        # asignación perfil operador
-        UserPerfilAsignacion.objects.update_or_create(
-            user=operador,
-            perfil=perfil_objs["OPERADOR"],
-            ended_at=None,
-            defaults={}
-        )
-        operador.active_asignacion = UserPerfilAsignacion.objects.get(user=operador, ended_at=None)
-        operador.save()
-
-        # ==================================
-        # 3. Departamentos (zonas)
-        # ==================================
-        zonas = ["Entrada Principal", "Bodega", "Administración"]
-        zona_objs = []
-
-        for z in zonas:
-            obj, created = Departamento.objects.get_or_create(nombre=z)
-            zona_objs.append(obj)
-            msg = "CREADO" if created else "EXISTE"
-            self.stdout.write(f"Zona {z}: {msg}")
-
-        # ==================================
-        # 4. Sensores
-        # ==================================
-        sensores_seed = [
-            ("A1B2C3D4", "Llavero Admin"),
-            ("11223344", "Tarjeta Operador"),
-            ("99887766", "Sensor Portón"),
-        ]
-
-        for uid, alias in sensores_seed:
-            sensor, created = Sensor.objects.get_or_create(
-                uid=uid,
-                defaults={
-                    "alias": alias,
-                    "estado": "ACTIVO",
-                    "departamento": zona_objs[0],  # Entrada principal
-                    "usuario": admin if alias == "Llavero Admin" else None,
-                }
-            )
-            msg = "CREADO" if created else "EXISTE"
-            self.stdout.write(f"Sensor {uid}: {msg}")
-
-        # ==================================
-        # 5. Barrera
-        # ==================================
-        barrera, created = Barrera.objects.get_or_create(
-            id=1,
-            defaults={"estado": "CERRADA"}
-        )
-        self.stdout.write(f"Barrera inicial: {'CREADA' if created else 'EXISTE'}")
-
-        # ==================================
-        # 6. Evento ejemplo
-        # ==================================
-        primer_sensor = Sensor.objects.first()
-        if primer_sensor:
-            EventoAcceso.objects.create(
-                sensor=primer_sensor,
-                usuario=admin,
-                tipo="INTENTO",
-                accion="ABRIR",
-                resultado="PERMITIDO",
-                detalle="Acceso registrado automáticamente por seed.",
-            )
-            self.stdout.write("Evento de acceso de prueba creado.")
-
-        self.stdout.write(self.style.SUCCESS("\n✔ SEED COMPLETADO CORRECTAMENTE ✔"))
+    def _permiso(self, persona, sala, **opciones):
+        PermisoZona.objects.get_or_create(usuario=persona, zona=self.salas[sala], defaults=opciones)

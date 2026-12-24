@@ -1,0 +1,100 @@
+{% extends 'base.html' %}
+{% load l10n %}
+{% block title %}Análisis - SmartConnect{% endblock %}
+{% block content %}
+<div class="cabecera">
+  <h1>Análisis de accesos</h1>
+  <a class="btn btn-outline-secondary" href="{% url 'analisis_csv' %}?{{ consulta }}">Descargar CSV</a>
+</div>
+
+<form class="filtros" method="get">
+  <div><label class="form-label fw-semibold" for="dias">Período</label>
+    <select class="form-select" name="dias" id="dias">
+      {% for d in periodos %}<option value="{{ d }}" {% if d == dias_elegidos %}selected{% endif %}>Últimos {{ d }} días</option>{% endfor %}
+    </select></div>
+  <div><label class="form-label fw-semibold" for="sala">Sala</label>
+    <select class="form-select" name="sala" id="sala">
+      <option value="">Todas las salas</option>
+      {% for s in salas %}<option value="{{ s.pk }}" {% if s.pk == sala_elegida %}selected{% endif %}>{{ s }}</option>{% endfor %}
+    </select></div>
+  <button class="btn btn-primary">Aplicar</button>
+</form>
+{% if hay_simulados %}<p class="aviso-datos">Este período incluye <strong>datos simulados</strong>: no corresponden a personas ni accesos reales.</p>{% endif %}
+
+{% if not r.total %}
+  <p class="mt-4">No hay accesos en este período. Prueba con un período más largo{% if user.rol == 'ADMIN' %}, o genera datos de ejemplo con <code>python manage.py simular_accesos</code>{% endif %}.</p>
+{% else %}
+<dl class="cifras">
+  <div><dt>Intentos de acceso</dt><dd>{{ r.total }}</dd>
+    <dd class="apoyo">{% if r.total_previo %}{{ r.total_previo }} en los {{ dias_elegidos }} días anteriores{% else %}Sin período anterior para comparar{% endif %}</dd></div>
+  <div><dt>Rechazados</dt><dd>{{ r.tasa|floatformat:1 }} %</dd>
+    <dd class="apoyo">{% if r.total_previo %}{{ r.tasa_previa|floatformat:1 }} % en los {{ dias_elegidos }} días anteriores{% else %}Sin período anterior para comparar{% endif %}</dd></div>
+  <div><dt>Situaciones por revisar</dt><dd>{{ r.alertas|length }}</dd>
+    <dd class="apoyo">Detalle al final de la página</dd></div>
+</dl>
+
+<h2>¿Cuándo se usa cada sala?</h2>
+<p class="apoyo">Entradas permitidas por hora, sumadas en el período. Más oscuro significa más entradas.</p>
+{% if r.mapa %}
+<div class="table-responsive">
+<table class="mapa">
+  <thead><tr><th scope="col">Sala</th>{% for h in r.horas %}<th scope="col">{{ h }} h</th>{% endfor %}<th scope="col">Total</th></tr></thead>
+  <tbody>
+  {% for f in r.mapa %}
+    <tr><th scope="row">{{ f.sala }}</th>
+      {% for c in f.celdas %}<td class="n{{ c.nivel }}" title="{{ f.sala }}, de {{ c.hora }}:00 a {{ c.hora }}:59: {{ c.n }}">{{ c.n|default:"" }}</td>{% endfor %}
+      <td class="total">{{ f.total }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}<p>No hubo entradas permitidas en este período.</p>{% endif %}
+
+<h2>Intentos por día</h2>
+<div class="grafico" id="dias-grafico" role="img" aria-label="Intentos de acceso por día. El máximo fue {{ r.mayor_dia }}. Los valores están en el archivo CSV.">
+  <span class="tope">{{ r.mayor_dia }}</span>
+  {% for d in r.dias %}<i data-t="{{ d.dia|date:"l j \d\e F" }}: {{ d.total }} intento{{ d.total|pluralize }}, {{ d.rechazos }} rechazado{{ d.rechazos|pluralize }}"><b style="height:{{ d.alto|unlocalize }}%"></b></i>{% endfor %}
+</div>
+<div class="eje"><span>{{ desde|date:"d-m-Y" }}</span><span id="dias-lectura" aria-live="polite">Pasa por una barra o tócala para ver el día</span><span>{{ hasta|date:"d-m-Y" }}</span></div>
+
+<h2>¿Por qué se rechazan?</h2>
+{% if r.motivos %}
+<table class="barras">
+  {% for m in r.motivos %}<tr><th scope="row">{{ m.motivo }}</th><td><b style="width:{{ m.ancho|unlocalize }}%"></b></td><td class="total">{{ m.n }}</td></tr>{% endfor %}
+</table>
+{% else %}<p>No hubo rechazos en este período.</p>{% endif %}
+
+<h2>Situaciones por revisar</h2>
+{% if r.alertas %}
+<div class="table-responsive">
+<table class="table align-middle">
+  <thead><tr><th>Fecha</th><th>Situación</th><th>Sala</th><th>Detalle</th></tr></thead>
+  <tbody>
+  {% for a in r.alertas %}<tr><td class="text-nowrap">{{ a.momento|date:"d-m-Y H:i" }}</td><td class="fw-semibold">{{ a.nombre }}</td><td>{{ a.zona }}</td><td class="detalle">{{ a.texto }}</td></tr>{% endfor %}
+  </tbody>
+</table>
+</div>
+{% else %}<p>No se detectaron situaciones inusuales.</p>{% endif %}
+<details>
+  <summary>Cómo se detectan</summary>
+  <ul>
+    <li><strong>Rechazos seguidos:</strong> {{ reglas.RAFAGA_RECHAZOS }} o más de la misma tarjeta en {{ reglas.RAFAGA_MINUTOS }} minutos.</li>
+    <li><strong>Intento con la clínica cerrada:</strong> antes de las {{ reglas.CLINICA_ABRE }}:00, desde las {{ reglas.CLINICA_CIERRA }}:00 o en domingo.</li>
+    <li><strong>Uso mayor al habitual:</strong> al menos {{ reglas.VOLUMEN_VECES }} veces la mediana diaria de la sala y {{ reglas.VOLUMEN_MINIMO }} entradas más.</li>
+    <li><strong>Retiro sin marcar:</strong> el turno terminó sin traspasar la sala ni confirmar que quedó vacía.</li>
+  </ul>
+  Una situación inusual no prueba una falta: es un punto para revisar.
+</details>
+{% endif %}
+{% endblock %}
+{% block extra_js %}
+<script>
+(() => {
+  const g = document.getElementById('dias-grafico'), l = document.getElementById('dias-lectura');
+  if (!g) return;
+  const base = l.textContent;
+  g.addEventListener('pointerover', e => { const d = e.target.closest('i'); if (d) l.textContent = d.dataset.t; });
+  g.addEventListener('pointerleave', () => { l.textContent = base; });
+})();
+</script>
+{% endblock %}

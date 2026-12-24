@@ -1,0 +1,7 @@
+{% extends 'base.html' %}
+{% block title %}No encontramos esta página - SmartConnect{% endblock %}
+{% block content %}
+<h1 class="mb-3">No encontramos esta página</h1>
+<p>Puede que la dirección haya cambiado o que el registro se haya eliminado.</p>
+<a class="btn btn-primary" href="{% url 'home' %}">Volver al inicio</a>
+{% endblock %}

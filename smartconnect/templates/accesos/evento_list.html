@@ -1,0 +1,11 @@
+{% extends 'base.html' %}
+{% block title %}Historial - SmartConnect{% endblock %}
+{% block content %}
+<div class="cabecera">
+  <h1>Historial de accesos</h1>
+  {% if request.GET.ver == 'rechazados' %}<a class="btn btn-outline-secondary" href="?">Ver todos</a>
+  {% else %}<a class="btn btn-outline-secondary" href="?ver=rechazados">Ver solo rechazados</a>{% endif %}
+</div>
+{% include 'accesos/_eventos.html' %}
+{% include 'includes/paginas.html' %}
+{% endblock %}

@@ -1,4 +1,6 @@
 from django.contrib import messages
+from django.db.models import ProtectedError
+from django.shortcuts import redirect
 from django.urls import reverse_lazy
 from django.views.generic import ListView, CreateView, UpdateView, DeleteView
 from django.contrib.auth.views import LoginView, LogoutView
@@ -23,7 +25,7 @@ class UserLoginView(LoginView):
         return super().form_valid(form)
 
     def form_invalid(self, form):
-        messages.error(self.request, "Credenciales inválidas.")
+        messages.error(self.request, "Correo o contraseña incorrectos. Tras 5 intentos fallidos, la cuenta se bloquea 15 minutos.")
         return super().form_invalid(form)
 
 
@@ -37,7 +39,7 @@ class UserLogoutView(LogoutView):
 # ========== CRUD USUARIOS ==========
 
 class UsuarioListView(RolRequeridoMixin, ListView):
-    model = UsuarioApp
+    queryset = UsuarioApp.objects.select_related("active_asignacion__perfil").order_by("name")
     template_name = "accounts/usuario_list.html"
     context_object_name = "usuarios"
     roles_permitidos = [UsuarioApp.ROL_ADMIN]
@@ -83,6 +85,12 @@ class UsuarioDeleteView(RolRequeridoMixin, DeleteView):
         ctx["cancel_url"] = self.success_url
         return ctx
 
-    def delete(self, request, *args, **kwargs):
+    # Desde Django 4, DeleteView borra en form_valid y ya no llama a delete().
+    def form_valid(self, form):
+        try:
+            respuesta = super().form_valid(form)
+        except ProtectedError:
+            messages.error(self.request, "Esta persona tiene registros como encargada. Desactívala en vez de eliminarla.")
+            return redirect(self.success_url)
         messages.success(self.request, "Usuario eliminado correctamente.")
-        return super().delete(request, *args, **kwargs)
+        return respuesta

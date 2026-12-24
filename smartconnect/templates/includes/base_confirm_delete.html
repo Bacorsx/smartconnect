@@ -1,0 +1,14 @@
+{% extends 'base.html' %}
+{% block title %}{{ title }} - SmartConnect{% endblock %}
+
+{% block content %}
+<div class="formulario">
+  <h1 class="mb-3">{{ title }}</h1>
+  <p>¿Quieres eliminar <strong>{{ object }}</strong>? Esta acción no se puede deshacer. El historial de accesos se conserva.</p>
+  <form method="post">
+    {% csrf_token %}
+    <button type="submit" class="btn btn-danger">Eliminar</button>
+    <a href="{{ cancel_url }}" class="btn btn-outline-secondary">Cancelar</a>
+  </form>
+</div>
+{% endblock %}

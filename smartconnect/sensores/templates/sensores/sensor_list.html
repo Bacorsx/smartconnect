@@ -1,26 +1,26 @@
 {% extends 'base.html' %}
 
-{% block title %}Sensores{% endblock %}
+{% block title %}Tarjetas{% endblock %}
 
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-3">
-    <h3 class="m-0">Sensores RFID</h3>
+<div class="cabecera">
+    <h1>Tarjetas</h1>
 
     {% if user.rol == 'ADMIN' %}
         <a href="{% url 'sensor_create' %}" class="btn btn-primary">
-            <i class="bi bi-plus-circle"></i> Registrar Sensor
+            Registrar tarjeta
         </a>
     {% endif %}
 </div>
 
-<div class="card shadow-sm">
-    <div class="card-body p-0">
-        <table class="table table-striped table-hover mb-0">
-            <thead class="table-dark">
+<div class="table-responsive">
+        <table class="table align-middle">
+            <thead>
                 <tr>
                     <th>UID</th>
                     <th>Alias</th>
-                    <th>Departamento</th>
+                    <th>Persona</th>
+                    <th>Sala base</th>
                     <th>Estado</th>
                     {% if user.rol == 'ADMIN' %}
                     <th class="text-end">Acciones</th>
@@ -32,16 +32,11 @@
                 <tr>
                     <td>{{ sensor.uid }}</td>
                     <td>{{ sensor.alias|default:"-" }}</td>
+                    <td>{{ sensor.usuario.name|default:"Sin asignar" }}</td>
                     <td>{{ sensor.departamento }}</td>
                     <td>
-                        <span class="badge 
-                            {% if sensor.estado == 'ACTIVO' %} bg-success
-                            {% elif sensor.estado == 'INACTIVO' %} bg-secondary
-                            {% elif sensor.estado == 'BLOQUEADO' %} bg-danger
-                            {% else %} bg-warning text-dark
-                            {% endif %}
-                        ">
-                            {{ sensor.estado }}
+                        <span class="marca {% if sensor.estado == 'ACTIVO' %}si{% else %}no{% endif %}">
+                            {{ sensor.get_estado_display }}
                         </span>
                     </td>
 
@@ -60,13 +55,12 @@
                 </tr>
                 {% empty %}
                 <tr>
-                    <td colspan="5" class="text-center py-3 text-muted">
-                        No existen sensores registrados.
+                    <td colspan="6" class="text-center py-3 text-muted">
+                        Aún no hay tarjetas registradas.
                     </td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
-    </div>
 </div>
 {% endblock %}

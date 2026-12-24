@@ -1,11 +1,37 @@
 {% extends 'base.html' %}
-{% block title %}Inicio - SmartConnect{% endblock %}
+{% block title %}Salas - SmartConnect{% endblock %}
 
 {% block content %}
-<div class="p-4 bg-light rounded-3">
-  <h1 class="display-6">Panel SmartConnect</h1>
-  <p class="lead mb-0">
-    Administración de usuarios, zonas, sensores y eventos de acceso.
-  </p>
+<div class="cabecera">
+  <h1>{% if gestion %}Estado de las salas{% else %}Mis salas{% endif %}</h1>
+  {% if gestion %}<span class="apoyo">Hoy: {{ total }} intento{{ total|pluralize }} de acceso, {{ rechazados }} rechazado{{ rechazados|pluralize }}</span>{% endif %}
 </div>
+
+{% if gestion and alertas %}
+<div class="alert alert-danger" role="alert">
+  {% for s in alertas %}<div><strong>{{ s.zona }}:</strong> {{ s.texto }}. La entrada quedó cerrada; falta traspasar la sala o confirmar que está vacía.</div>{% endfor %}
+</div>
+{% endif %}
+
+<ul class="salas">
+  {% for s in salas %}
+  <li class="sala {{ s.clase }}">
+    <strong>{{ s.zona }}</strong>
+    <span class="estado">{{ s.texto }}</span>
+    {% if s.puede_tomar %}
+      <form method="post" action="{% url 'encargo_tomar' s.zona.pk %}">{% csrf_token %}<button class="btn btn-sm btn-primary">Quedar a cargo</button></form>
+    {% elif s.puede_retirar %}
+      <a class="btn btn-sm btn-outline-secondary" href="{% url 'encargo_retirar' s.zona.pk %}">Marcar retiro</a>
+    {% endif %}
+  </li>
+  {% empty %}
+  <li class="apoyo">{% if gestion %}Aún no hay salas. Créalas en el menú Salas.{% else %}No tienes salas a cargo.{% endif %}</li>
+  {% endfor %}
+</ul>
+
+{% if gestion %}
+<h2>Últimos accesos</h2>
+{% include 'accesos/_eventos.html' %}
+<a href="{% url 'evento_list' %}">Ver historial completo</a>
+{% endif %}
 {% endblock %}

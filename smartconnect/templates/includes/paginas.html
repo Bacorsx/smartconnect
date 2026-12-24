@@ -1,0 +1,7 @@
+{% if is_paginated %}
+<nav class="d-flex gap-3 align-items-center" aria-label="Páginas">
+  {% if page_obj.has_previous %}<a href="?{% if request.GET.ver %}ver={{ request.GET.ver|urlencode }}&amp;{% endif %}page={{ page_obj.previous_page_number }}">Anterior</a>{% endif %}
+  <span class="apoyo">Página {{ page_obj.number }} de {{ paginator.num_pages }}</span>
+  {% if page_obj.has_next %}<a href="?{% if request.GET.ver %}ver={{ request.GET.ver|urlencode }}&amp;{% endif %}page={{ page_obj.next_page_number }}">Siguiente</a>{% endif %}
+</nav>
+{% endif %}

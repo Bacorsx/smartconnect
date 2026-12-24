@@ -124,6 +124,7 @@ class UsuarioApp(AbstractBaseUser, PermissionsMixin):
     # constantes de ayuda para comparar
     ROL_ADMIN = 'ADMIN'
     ROL_OPERADOR = 'OPERADOR'
+    ROL_TRABAJADOR = 'TRABAJADOR'  # solo ve y gestiona las salas que tiene a cargo
 
     def __str__(self):
         return self.email

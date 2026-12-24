@@ -1,20 +1,22 @@
 {% extends 'base.html' %}
-{% block title %}Zonas{% endblock %}
+{% block title %}Salas{% endblock %}
 
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-3">
-  <h3>Zonas / Departamentos</h3>
+<div class="cabecera">
+  <h1>Salas</h1>
   {% if user.rol == 'ADMIN' %}
-    <a href="{% url 'departamento_create' %}" class="btn btn-primary">Nueva zona</a>
+    <a href="{% url 'departamento_create' %}" class="btn btn-primary">Crear sala</a>
   {% endif %}
 </div>
 
-<table class="table table-striped">
+<div class="table-responsive">
+<table class="table align-middle">
   <thead>
     <tr>
       <th>Nombre</th>
+      <th>Forma de abrir</th>
       <th>Descripción</th>
-      <th>Activo</th>
+      <th>Activa</th>
       {% if user.rol == 'ADMIN' %}<th></th>{% endif %}
     </tr>
   </thead>
@@ -22,18 +24,20 @@
     {% for d in departamentos %}
       <tr>
         <td>{{ d.nombre }}</td>
+        <td>{{ d.get_modo_display }}{% if d.modo == 'PUBLICO' %}, {{ d.hora_apertura|date:"H:i" }} a {{ d.hora_cierre|date:"H:i" }}{% endif %}</td>
         <td>{{ d.descripcion|default:"-" }}</td>
         <td>{{ d.is_active|yesno:"Sí,No" }}</td>
         {% if user.rol == 'ADMIN' %}
-          <td class="text-end">
-            <a href="{% url 'departamento_update' d.pk %}" class="btn btn-sm btn-secondary">Editar</a>
-            <a href="{% url 'departamento_delete' d.pk %}" class="btn btn-sm btn-danger">Eliminar</a>
+          <td class="text-end text-nowrap">
+            <a href="{% url 'departamento_update' d.pk %}" class="btn btn-sm btn-outline-secondary">Editar</a>
+            <a href="{% url 'departamento_delete' d.pk %}" class="btn btn-sm btn-outline-danger">Eliminar</a>
           </td>
         {% endif %}
       </tr>
     {% empty %}
-      <tr><td colspan="4" class="text-center">Sin zonas registradas.</td></tr>
+      <tr><td colspan="5" class="apoyo">Aún no hay salas.</td></tr>
     {% endfor %}
   </tbody>
 </table>
+</div>
 {% endblock %}

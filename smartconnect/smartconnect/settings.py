@@ -13,6 +13,8 @@ https://docs.djangoproject.com/en/5.2/ref/settings/
 from datetime import timedelta
 from pathlib import Path
 import os
+
+from django.contrib.messages import constants as messages
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -45,12 +47,12 @@ INSTALLED_APPS = [
     'django.contrib.staticfiles',
 
     'rest_framework',
-    'rest_framework.authtoken',
     'rest_framework_simplejwt',
 
     'accounts',
     'sensores',
     'zonas',
+    'accesos',
     'api',
 ]
 
@@ -58,7 +60,7 @@ MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
-    #'django.middleware.csrf.CsrfViewMiddleware',
+    'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
@@ -101,8 +103,18 @@ DATABASES = {
     }
 }
 
+# SQLite permite probar el proyecto sin instalar MySQL.
+if os.getenv("DB_ENGINE") == "sqlite":
+    DATABASES = {
+        'default': {
+            'ENGINE': 'django.db.backends.sqlite3',
+            'NAME': os.getenv("DB_NAME") or BASE_DIR / 'db.sqlite3',
+        }
+    }
+
 # Custom user model
 AUTH_USER_MODEL = 'accounts.UsuarioApp'
+AUTHENTICATION_BACKENDS = ['accounts.backends.BloqueoBackend']
 
 
 # Password validation
@@ -140,10 +152,14 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/5.2/howto/static-files/
 
 STATIC_URL =  "/static/"
-STATIC_ROOT = "staticfiles"
+STATICFILES_DIRS = [BASE_DIR / 'static']
+STATIC_ROOT = BASE_DIR / 'staticfiles'
 
 MEDIA_URL = os.getenv("MEDIA_URL", "/media/")
 MEDIA_ROOT = BASE_DIR / 'media'
+
+# Bootstrap llama "danger" a lo que Django llama "error".
+MESSAGE_TAGS = {messages.ERROR: 'danger'}
 
 LOGIN_URL = 'login'
 LOGIN_REDIRECT_URL = 'home'
@@ -160,7 +176,7 @@ REST_FRAMEWORK = {
         'rest_framework_simplejwt.authentication.JWTAuthentication',
     ],
     'DEFAULT_PERMISSION_CLASSES': [
-        'rest_framework.permissions.AllowAny',
+        'rest_framework.permissions.IsAuthenticated',
     ],
     "EXCEPTION_HANDLER": "api.exceptions.custom_exception_handler",
 }
